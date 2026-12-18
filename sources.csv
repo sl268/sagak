@@ -1,5 +1,5 @@
 id,name,lean,basis,feeds
-hani,한겨레,진보,[1] [5] 위키백과,https://www.hani.co.kr/rss/politics/ https://www.hani.co.kr/rss/society/ https://www.hani.co.kr/sitemap/latest-articles
+hani,한겨레,진보,[1] [5] 위키백과,https://www.hani.co.kr/rss/politics https://www.hani.co.kr/rss/society https://www.hani.co.kr/sitemap/latest-articles
 khan,경향신문,진보,[5] 위키백과(영문판은 중도~중도진보),https://www.khan.co.kr/rss/rssdata/politic_news.xml https://www.khan.co.kr/rss/rssdata/society_news.xml https://www.khan.co.kr/sitemap/latest-articles.xml
 ohmynews,오마이뉴스,진보,[1] [5] 위키백과,https://rss.ohmynews.com/rss/politics.xml https://rss.ohmynews.com/rss/society.xml https://www.ohmynews.com/NWS_Web/View/latestnews.aspx
 pressian,프레시안,진보,[1] 위키백과,https://www.pressian.com/api/v3/site/rss/news https://www.pressian.com/sitemap/news.xml

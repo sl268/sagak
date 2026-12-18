@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """sagak (사각): which Korean outlets covered a story, and which side of the press covered it less."""
-import argparse, csv, functools, gzip, html, itertools, math, re, shutil, sqlite3, sys, time
-import urllib.error, urllib.parse, urllib.request, urllib.robotparser
+import argparse, csv, functools, gzip, html, itertools, math, re, shutil, sqlite3, sys, time, webbrowser
+import urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -42,11 +42,13 @@ SLANT = 0.8  # how far real stories stray from habit (log-odds); fitted on 2026-
 
 def when(s):
     """Feed date -> epoch seconds, or None. Covers the malformed variants Korean feeds emit."""
-    s = re.sub(r"([+-]\d\d):(\d\d)$", r"\1\2", (s or "").strip().replace(",", ", "))
-    s = re.sub(r"(\d\d) (0[1-9]|1[0-2]) (?=\d{4})", lambda m: f"{m[1]} {MONTHS[int(m[2]) - 1]} ", s)
-    for parse in (datetime.fromisoformat, parsedate_to_datetime):
+    s = (s or "").strip()
+    iso = re.sub(r"Z$", "+00:00", s)  # Python before 3.11 reads only this ISO form
+    rfc = re.sub(r"([+-]\d\d):(\d\d)$", r"\1\2", s.replace(",", ", "))
+    rfc = re.sub(r"(\d\d) (0[1-9]|1[0-2]) (?=\d{4})", lambda m: f"{m[1]} {MONTHS[int(m[2]) - 1]} ", rfc)
+    for parse, text in ((datetime.fromisoformat, iso), (parsedate_to_datetime, rfc)):
         try:
-            d = parse(s)
+            d = parse(text)
         except (ValueError, TypeError):
             continue
         return int((d if d.tzinfo else d.replace(tzinfo=KST)).timestamp())
@@ -87,18 +89,56 @@ def get(url):
         return body.read(5_000_000)
 
 
+class Robots:
+    """robots.txt as RFC 9309 has it: the group that names us (or else *), the longest matching rule wins,
+    and allow wins a tie. Python's own reader took the first match before 3.13, so 데일리안's
+    "Disallow: /" then "Allow: /sitemap/" blocked the sitemap on some Pythons and not others."""
+
+    def __init__(self, text):
+        groups, group, rules_started = [], None, True
+        for line in text.splitlines():
+            key, _, value = line.split("#", 1)[0].partition(":")
+            key, value = key.strip().lower(), value.strip()
+            if key == "user-agent":
+                if rules_started:  # agent lines in a row share one group; one after rules starts the next
+                    group = {"agents": set(), "rules": [], "delay": None}
+                    groups.append(group)
+                    rules_started = False
+                group["agents"].add(value.split("/")[0].strip().lower())
+            elif group and key in ("allow", "disallow", "crawl-delay"):
+                rules_started = True
+                if key != "crawl-delay":
+                    if value:  # an empty Disallow allows everything, which is the default anyway
+                        group["rules"].append((key == "allow", value))
+                elif re.fullmatch(r"\d+(\.\d+)?", value):
+                    group["delay"] = float(value)
+        me = UA.split("/")[0].lower()
+        mine = [g for g in groups if me in g["agents"]] or [g for g in groups if "*" in g["agents"]]
+        self.rules = [rule for g in mine for rule in g["rules"]]
+        self.delay = max((g["delay"] for g in mine if g["delay"] is not None), default=0)
+
+    def allowed(self, url):
+        p = urllib.parse.urlsplit(url)
+        path = (p.path or "/") + (f"?{p.query}" if p.query else "")
+        best = (-1, True)  # (length of the rule, allowed?); nothing matching means allowed
+        for allow, rule in self.rules:
+            pattern = re.escape(rule).replace(r"\*", ".*")
+            pattern = pattern[:-2] + "$" if pattern.endswith(r"\$") else pattern
+            if re.match(pattern, path):
+                best = max(best, (len(rule), allow))
+        return path == "/robots.txt" or best[1]
+
+
 @functools.lru_cache
 def robots(site, day):
     """The site's robots.txt. `day` is only there so that a long --watch reads it again every day."""
-    rp = urllib.robotparser.RobotFileParser()
     try:
         text = get(site + "/robots.txt").decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         if e.code not in (404, 410):  # no robots.txt means no rules; any other failure means we don't know them
             raise OSError(f"could not read robots.txt ({e})")
         text = ""
-    rp.parse(text.splitlines())
-    return rp
+    return Robots(text)
 
 
 def fetch(source, asked=0):
@@ -107,9 +147,9 @@ def fetch(source, asked=0):
     try:
         for url in source["feeds"].split():
             rules = robots("{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(url)), time.time() // 86400)
-            if not rules.can_fetch(UA, url):
+            if not rules.allowed(url):
                 return feeds, "robots.txt disallows " + url
-            if time.time() < asked + (rules.crawl_delay(UA) or 0):
+            if time.time() < asked + rules.delay:
                 return None, None
             feeds.append(parse_feed(get(url)))
             if not feeds[-1][1]:
@@ -613,7 +653,9 @@ def main():
     args = argparse.ArgumentParser(description="Which Korean outlets covered a story, and which side covered it less.")
     args.add_argument("--watch", type=float, nargs="?", const=10, metavar="MINUTES",
                       help="keep running and update every MINUTES (default 10, at least 5)")
-    minutes = args.parse_args().watch
+    args.add_argument("--open", action="store_true", help="open the page in your browser once it is built")
+    options = args.parse_args()
+    minutes = options.watch
     with open(ROOT / "sources.csv", encoding="utf-8") as f:
         sources = [s for s in csv.DictReader(f) if not s["id"].startswith("#")]  # "#" turns an outlet off
     if bad := [s["id"] for s in sources if s["lean"] not in LEANS]:
@@ -622,6 +664,8 @@ def main():
     shutil.copytree(ROOT / "fonts", out.parent / "fonts", dirs_exist_ok=True)
     db = open_db(ROOT / "data" / "sagak.db")
     update(db, sources, out)
+    if options.open:
+        webbrowser.open(out.resolve().as_uri())
     while minutes is not None:
         time.sleep(60 * max(minutes, 5))  # these are other people's servers
         update(db, sources, out)

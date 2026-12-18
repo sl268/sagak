@@ -4,13 +4,37 @@
 
 한국 정치·사회 뉴스를 이야기별로 묶어, 매체 25곳 가운데 어디가 보도했는지 보여 주고, 한쪽 진영 매체들이 평소 습관보다 덜 다룬 이야기를 표시합니다("진보/보수 매체가 덜 다룬").
 
-내 컴퓨터에서 돌아갑니다. Python 3.11 이상만 있으면 되고, 따로 설치할 패키지는 없습니다.
+## 설치: 한 줄
+
+아래 한 줄을 터미널에 붙여 넣으세요. 내려받아 실행하고, 30초쯤 뒤 브라우저에 페이지를 엽니다. 그 뒤로 10분마다 갱신하며, 끄려면 Ctrl+C를 누릅니다.
+
+**macOS · 리눅스** (터미널)
+
+```sh
+curl -L https://github.com/sl268/sagak/archive/main.tar.gz | tar -xzf - && cd sagak-main && python3 sagak.py --watch --open
+```
+
+**Windows** (PowerShell)
+
+```powershell
+curl.exe -L -o sagak.zip https://github.com/sl268/sagak/archive/main.zip; tar -xf sagak.zip; cd sagak-main; py sagak.py --watch --open
+```
+
+- Python 3.9 이상이면 되고, 따로 설치할 패키지는 없습니다. 맥에는 기본으로 들어 있습니다. 처음 실행할 때 개발자 도구 설치 창이 뜨면 설치한 뒤 같은 줄을 다시 실행하세요. Windows에서 `py`를 찾을 수 없다고 나오면 [python.org](https://www.python.org/downloads/)에서 Python을 설치하세요.
+- 같은 줄을 다시 실행하면 최신 코드로 바뀌고, 모아 둔 기사는 그대로 남습니다.
+- 모든 것은 내 컴퓨터의 `sagak-main` 폴더 안에서만 돌아갑니다.
+
+## 쓰는 법
+
+`sagak-main` 폴더에서:
 
 ```sh
 python3 sagak.py            # 한 번 수집하고 페이지를 새로 만듭니다 (30초쯤)
 python3 sagak.py --watch    # 계속 실행: Ctrl+C를 누를 때까지 10분마다 갱신
-open data/index.html        # macOS 기준. 리눅스는 xdg-open
+python3 sagak.py --open     # 다 만들면 브라우저에서 페이지를 엽니다 (--watch와 함께 써도 됩니다)
 ```
+
+페이지는 `data/index.html`이고, 언제든 직접 열어도 됩니다. Windows에서는 `python3` 대신 `py`를 쓰세요.
 
 페이지를 열어 두면 스스로 최신 상태를 유지합니다. 보고 있지 않으면 저절로 새로고침하고, 읽는 중이면 새로고침 대신 버튼을 띄웁니다.
 
@@ -119,7 +143,7 @@ open data/index.html        # macOS 기준. 리눅스는 xdg-open
 
 ## 저작권
 
-이 저장소에는 코드와 분류만 있고 기사는 없습니다. 수집한 제목과 발췌문은 git이 무시하는 `data/` 폴더에만 남습니다. **그 폴더를 커밋하거나 웹에 올리지 마세요.** 기사는 각 언론사의 것이고, 일부 피드(SBS 등)는 개인 구독자만 쓸 수 있으며 재게시할 수 없다고 밝히고 있습니다. robots.txt는 실행할 때마다, `--watch` 중에는 하루에 한 번 확인합니다.
+이 저장소에는 코드와 분류만 있고 기사는 없습니다. 수집한 제목과 발췌문은 git이 무시하는 `data/` 폴더에만 남습니다. **그 폴더를 커밋하거나 웹에 올리지 마세요.** 기사는 각 언론사의 것이고, 일부 피드(SBS 등)는 개인 구독자만 쓸 수 있으며 재게시할 수 없다고 밝히고 있습니다. robots.txt는 실행할 때마다, `--watch` 중에는 하루에 한 번 확인하며, 표준(RFC 9309)대로 가장 구체적인 규칙을 따릅니다.
 
 코드는 MIT 라이선스입니다. 함께 들어 있는 네이버 나눔스퀘어 네오 글꼴은 SIL 오픈 폰트 라이선스를 따릅니다(`fonts/LICENSE.txt`). 테스트는 `python3 -m unittest`로 돌립니다.
 
@@ -131,13 +155,37 @@ open data/index.html        # macOS 기준. 리눅스는 xdg-open
 
 Groups Korean political and social news into stories, shows which of 25 outlets ran each one, and flags the stories one side of the press covered less than its habits predict ("진보/보수 매체가 덜 다룬").
 
-Runs on your own machine. Python 3.11+, no packages to install.
+## Install: one line
+
+Paste one line into a terminal. It downloads sagak, runs it, and opens the page in your browser about half a minute later. It then updates every 10 minutes; press Ctrl+C to stop.
+
+**macOS · Linux** (Terminal)
+
+```sh
+curl -L https://github.com/sl268/sagak/archive/main.tar.gz | tar -xzf - && cd sagak-main && python3 sagak.py --watch --open
+```
+
+**Windows** (PowerShell)
+
+```powershell
+curl.exe -L -o sagak.zip https://github.com/sl268/sagak/archive/main.zip; tar -xf sagak.zip; cd sagak-main; py sagak.py --watch --open
+```
+
+- Python 3.9 or later, no packages to install. Macs have it built in; if a window asks to install the developer tools the first time, install them and run the same line again. On Windows, if `py` is not found, install Python from [python.org](https://www.python.org/downloads/).
+- Running the same line again updates the code and keeps the articles collected so far.
+- Everything runs on your own machine, inside the `sagak-main` folder.
+
+## Use
+
+In the `sagak-main` folder:
 
 ```sh
 python3 sagak.py            # fetch once, rebuild the page (about half a minute)
 python3 sagak.py --watch    # keep going: update every 10 minutes until you press Ctrl+C
-open data/index.html        # macOS; use xdg-open on Linux
+python3 sagak.py --open     # open the page in your browser once it is built (works with --watch too)
 ```
+
+The page is `data/index.html`; open it directly any time. On Windows, use `py` instead of `python3`.
 
 Leave the page open and it keeps itself up to date. It reloads when you are not using it; if you are reading, it shows a button instead.
 
@@ -246,6 +294,6 @@ If you disagree, edit the file and run again. A `#` at the start of a line leave
 
 ## Copyright
 
-This repository contains code and labels only, no articles. Fetched headlines and excerpts stay in `data/`, which git ignores. **Do not commit or host that folder.** The articles belong to their publishers, and some feeds (SBS, for one) state that they are for personal readers only and may not be republished. robots.txt is checked on every run, and once a day under `--watch`.
+This repository contains code and labels only, no articles. Fetched headlines and excerpts stay in `data/`, which git ignores. **Do not commit or host that folder.** The articles belong to their publishers, and some feeds (SBS, for one) state that they are for personal readers only and may not be republished. robots.txt is checked on every run, and once a day under `--watch`, and read as RFC 9309 says: the most specific rule wins.
 
 Code is MIT licensed. The bundled typeface, 나눔스퀘어 네오 by NAVER, is under the SIL Open Font License; see `fonts/LICENSE.txt`. Run the tests with `python3 -m unittest`.

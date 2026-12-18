@@ -1,6 +1,7 @@
 import itertools
 import math
 import random
+import sys
 import time
 import unittest
 import unittest.mock
@@ -251,6 +252,33 @@ class Undercovered(unittest.TestCase):
             feeds, error = sagak.fetch(source, asked=time.time() - 3700)
         self.assertEqual(feeds, [])
         self.assertIn("ParseError", error)
+
+    def test_robots_longest_rule_wins(self):
+        def ok(text, url):
+            return sagak.Robots(text).allowed(url)
+        dailian = "User-Agent: *\nDisallow: / \nAllow : /sitemap/\nCrawl-delay: 3600"  # 데일리안's, as served
+        self.assertTrue(ok(dailian, "https://center.dailian.co.kr/sitemap/newssitemap.xml"))
+        self.assertFalse(ok(dailian, "https://center.dailian.co.kr/news/view/1"))
+        self.assertEqual(sagak.Robots(dailian).delay, 3600)
+        self.assertTrue(ok("User-agent: *\nDisallow: /a\nAllow: /a", "https://x.kr/a/1"))  # a tie goes to allow
+        self.assertFalse(ok("User-agent: *\nAllow: /\nDisallow: /rss/", "https://x.kr/rss/p.xml"))
+        self.assertFalse(ok("User-agent: sagak\nDisallow: /\n\nUser-agent: *\nAllow: /", "https://x.kr/"))
+        self.assertTrue(ok("User-agent: Bingbot\nUser-agent: Yandex\nDisallow: /\n\nUser-agent: *\nDisallow: /login", "https://x.kr/"))
+        self.assertFalse(ok("User-agent: *\nDisallow: /*.xml$", "https://x.kr/feed.xml"))
+        self.assertTrue(ok("User-agent: *\nDisallow: /*.xml$", "https://x.kr/feed.xml?page=2"))
+        self.assertTrue(ok("User-agent: *\nDisallow: /", "https://x.kr/robots.txt"))
+        self.assertTrue(ok("", "https://x.kr/anything"))
+
+    def test_open_shows_the_page_after_the_first_update(self):
+        with unittest.mock.patch.object(sys, "argv", ["sagak.py", "--open"]), \
+                unittest.mock.patch.object(sagak, "update") as update, \
+                unittest.mock.patch.object(sagak, "open_db", return_value=None), \
+                unittest.mock.patch.object(sagak.webbrowser, "open") as browser:
+            sagak.main()
+        update.assert_called_once()
+        browser.assert_called_once()
+        self.assertTrue(browser.call_args[0][0].startswith("file://"))
+        self.assertTrue(browser.call_args[0][0].endswith("/data/index.html"))
 
     def test_a_skipped_visit_leaves_the_watched_span_alone(self):
         db = sagak.open_db(":memory:")
