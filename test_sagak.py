@@ -1,0 +1,295 @@
+import itertools
+import math
+import random
+import time
+import unittest
+import unittest.mock
+from collections import Counter
+from datetime import datetime, timezone
+
+import sagak
+from sagak import HOUR
+
+NOW = 1_800_000_000
+SOURCES = [{"id": i, "name": i, "lean": lean, "basis": "", "feeds": ""} for lean, ids in
+           {"진보": "L1 L2 L3 L4", "중도": "yna", "보수": "R1 R2 R3 R4"}.items() for i in ids.split()]
+STORY = "서울북부지방법원장 사의 표명"
+OTHER = ["프로야구 개막전 매진", "제주 감귤 수확 시작", "부산 지하철 노선 연장", "강릉 폭설 도로 통제"]
+
+
+def item(n, title, at, text=""):
+    return (f"https://example.com/{n}", title, text, at)
+
+
+class Parsing(unittest.TestCase):
+    def test_every_date_format_seen_in_the_feeds(self):
+        want = datetime(2026, 12, 16, 20, 0, 0, tzinfo=timezone.utc).timestamp()
+        for s in ("Thu, 17 Dec 2026 05:00:00 +0900", "Thu, 17 Dec 2026 05:00:00 +09:00", "Thu,17 Dec 2026 05:00:00 +0900",
+                  "Thu, 17 12 2026 05:00:00 +0900", "2026-12-17T05:00:00+09:00", "2026-12-17 05:00:00",
+                  "2026-12-16T20:00:00.000Z", "Wed, 16 Dec 2026 20:00:00 +0000", "Wed, 16 Dec 2026 20:00:00 GMT"):
+            self.assertEqual(sagak.when(s), want, s)
+        for s in (None, "", "어제"):
+            self.assertIsNone(sagak.when(s))
+
+    def test_feed_items(self):
+        xml = """<rss><channel>
+          <item><title>탄핵 유감quot; 외치는 &lt;b&gt;판사들&lt;/b&gt;</title><link>https://a.kr/1?utm_source=x&amp;utm_medium=rss</link></item>
+          <item><title>bad</title><link>javascript:alert(1)</link></item></channel></rss>""".encode()
+        self.assertEqual(sagak.parse_feed(xml), (False, [("https://a.kr/1", '탄핵 유감" 외치는 판사들', "", None)]))
+
+    def test_news_sitemap(self):
+        xml = """<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+          xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"><url><loc>https://a.kr/2/</loc><news:news>
+          <news:publication><news:name>가</news:name></news:publication>
+          <news:publication_date>2027-01-15T17:00:00+09:00</news:publication_date>
+          <news:title>&lt;![CDATA[권익위 "회피 의무 없어"]]&gt;</news:title></news:news></url></urlset>""".encode()
+        self.assertEqual(sagak.parse_feed(xml), (True, [("https://a.kr/2", '권익위 "회피 의무 없어"', "", NOW)]))
+
+
+class Watching(unittest.TestCase):
+    def setUp(self):
+        self.db = sagak.open_db(":memory:")
+        self.addCleanup(self.db.close)
+
+    def spans(self):
+        return self.db.execute("SELECT since, until FROM watch ORDER BY since").fetchall()
+
+    def test_overlapping_fetches_join_and_gaps_split(self):
+        sagak.store(self.db, "a", [(False, [item(1, "x", NOW - 5 * HOUR)])], True, NOW)
+        sagak.store(self.db, "a", [(False, [item(2, "y", NOW - HOUR)])], True, NOW + 3 * HOUR)
+        self.assertEqual(self.spans(), [(NOW - 5 * HOUR, NOW + 3 * HOUR)])
+        sagak.store(self.db, "a", [(False, [item(3, "z", NOW + 9 * HOUR)])], True, NOW + 10 * HOUR)
+        self.assertEqual(len(self.spans()), 2)
+
+    def test_shallowest_feed_decides_and_failed_fetch_proves_nothing(self):
+        feeds = [(False, [item(1, "x", NOW - 40 * HOUR)]), (False, [item(2, "y", NOW - 2 * HOUR)])]
+        sagak.store(self.db, "a", feeds, False, NOW)
+        self.assertEqual(self.spans(), [])
+        sagak.store(self.db, "a", feeds, True, NOW)
+        self.assertEqual(self.spans(), [(NOW - 2 * HOUR, NOW)])
+
+    def test_sitemap_sets_the_reach_and_supplies_missing_dates(self):
+        sagak.store(self.db, "a", [(False, [item(1, "x", None, "본문")]), (True, [item(1, "x", NOW - 30 * HOUR)])], True, NOW)
+        self.assertEqual(self.spans(), [(NOW - 30 * HOUR, NOW)])
+        self.assertEqual(self.db.execute("SELECT text, at, topical FROM articles").fetchall(), [("본문", NOW - 30 * HOUR, 1)])
+
+
+class Undercovered(unittest.TestCase):
+    def day(self, left=6, right=8, rates=None, stories=150, seed=1, slant=()):
+        """A simulated day. Outlets run stories by habit and story size; `slant` = {story: side that skips it}."""
+        rng = random.Random(seed)
+        lean = {f"L{n}": "진보" for n in range(left)} | {f"R{n}": "보수" for n in range(right)} | {"yna": "중도"}
+        rates = rates or {}
+        found = []
+        for n in range(stories):
+            size = rng.uniform(-2, 2)
+            status = {}
+            for i in lean:
+                odds = math.exp(size) * rates.get(i, 0.6) * (0.02 if dict(slant).get(n) == lean[i] else 1)
+                status[i] = "covered" if rng.random() < odds / (1 + odds) else "absent"
+            found.append({"status": status, "watched": set(lean)})
+        sagak.mark_undercovered(found, lean)
+        return found, lean
+
+    def test_skew_points_to_the_side_that_ran_it_more_and_needs_evidence(self):
+        five = [1.0] * 5
+        self.assertGreater(sagak.skew(five, five, 5, 0), 50)      # all five that ran it were 보수
+        self.assertEqual(sagak.skew(five, five, 5, 0), -sagak.skew(five, five, 5, 5))
+        self.assertEqual(sagak.skew(five, five, 4, 2), 0)         # an even split
+        self.assertEqual(sagak.skew([], five, 3, 0), 0)           # no 진보 outlet to judge: no evidence
+        self.assertLess(sagak.skew([1.0], [1.0], 1, 0), sagak.skew(five, five, 5, 0))  # 1 outlet says less than 10
+        # An outlet that rarely runs anything says little by skipping it.
+        self.assertLess(sagak.skew([0.05] * 5, five, 5, 0), sagak.skew(five, five, 5, 0))
+
+    def test_lean_tiers_count_on_their_side(self):
+        sources = [s | {"lean": {"L1": "중도진보", "R1": "중도보수"}.get(s["id"], s["lean"])} for s in SOURCES]
+        status = {s["id"]: "covered" if s["id"] in ("L1", "R1", "R2") else "absent" for s in SOURCES}
+        story = {"status": status}
+        self.assertEqual(sagak.tally(story, sources), [("진보", 1, 4), ("중도", 0, 1), ("보수", 2, 4)])
+
+    def test_ways_counts_every_combination(self):
+        w = [0.2, 0.5, 1.5, 3]
+        for k, total in enumerate(sagak.ways(w)):
+            self.assertAlmostEqual(total, sum(math.prod(c) for c in itertools.combinations(w, k)))
+
+    def test_fitted_strengths_reproduce_what_each_outlet_ran(self):
+        found, lean = self.day(rates={"L0": 3, "L1": 0.1, "R0": 2})
+        games = [{i: v == "covered" for i, v in s["status"].items()} for s in found]
+        weight = sagak.strengths(games)
+        for i in lean:
+            expected = 0
+            for g in games:
+                n = sum(g.values())
+                others = sagak.ways(weight[k] for k in g if k != i)
+                expected += n and weight[i] * others[n - 1] / sagak.ways(weight.values())[n]
+            self.assertAlmostEqual(expected, sum(g[i] for g in games), delta=0.5)
+
+    def test_both_sides_are_flagged_by_luck_equally_often(self):
+        # Three active outlets against ten: with no slant at all, neither side may collect more flags.
+        rates = {f"R{n}": 0.2 + 0.1 * n for n in range(10)} | {"L0": 1, "L1": 0.3}
+        flags = Counter(s["under"]["side"] for seed in range(30)
+                        for s in self.day(left=3, right=10, rates=rates, stories=100, seed=seed)[0] if s["under"])
+        budget = 30 * 100 * sagak.FLUKES  # 18 flags per side
+        self.assertLess(flags["진보"], budget * 1.5)
+        self.assertLess(flags["보수"], budget * 1.5)
+        self.assertLess(abs(flags["진보"] - flags["보수"]), budget)
+
+    def test_planted_slant_is_found_on_either_side(self):
+        for side in ("진보", "보수"):
+            found, _ = self.day(left=9, right=9, rates={}, slant={n: side for n in range(0, 150, 10)})
+            marked = [n for n, s in enumerate(found) if s["under"] and s["under"]["side"] == side]
+            self.assertGreaterEqual(sum(n % 10 == 0 for n in marked), 2, side)
+            self.assertGreater(sum(n % 10 == 0 for n in marked), len(marked) / 2, side)
+
+    def test_an_outlet_watched_too_late_can_clear_a_side_but_not_mark_it(self):
+        lean = {i: "진보" if i[0] == "L" else "보수" for i in ("L1", "L2", "L3", "R1", "R2", "R3")}
+        status = dict.fromkeys(("R1", "R2", "R3"), "covered") | dict.fromkeys(("L1", "L2"), "absent")
+        seen = []
+        for last in ("unknown", "covered"):  # L3 is never in "watched"
+            found = [{"status": status | {"L3": last}, "watched": set(status)}]
+            with unittest.mock.patch.object(sagak, "FLUKES", 9):
+                sagak.mark_undercovered(found, lean)
+            seen.append(found[0]["under"])
+        self.assertEqual([(u["side"], u["ran"], u["of"]) for u in seen], [("진보", 0, 2), ("진보", 1, 3)])
+        self.assertGreater(seen[1]["chance"], seen[0]["chance"])
+
+    def found(self, left_watched=True, extra=(), age=10 * HOUR, shown=5):
+        """The test story is run by 5 outlets (yna, R1-R4), first reported `age` ago."""
+        db = sagak.open_db(":memory:")
+        self.addCleanup(db.close)
+        rows = [(s["id"], OTHER[n] if s["lean"] == "진보" else STORY, s["lean"] != "보수") for n, s in enumerate(SOURCES)]
+        rows += [("R1", STORY, True), *extra]
+        for n, (source, title, topical) in enumerate(rows):
+            db.execute("INSERT INTO articles VALUES(?,?,?,?,?,?)",
+                       (f"https://e.kr/{n}", source, title, "", NOW - age + n, topical))
+        for s in SOURCES:
+            if left_watched or s["lean"] != "진보":
+                db.execute("INSERT INTO watch VALUES(?,?,?)", (s["id"], NOW - 20 * HOUR, NOW))
+        with unittest.mock.patch.object(sagak, "SHOWN", shown):
+            return sagak.stories(db, SOURCES, NOW), db
+
+    def run_day(self, left_watched=True, extra=()):
+        (story,), db = self.found(left_watched, extra)
+        return story, db
+
+    def test_off_topic_items_never_make_a_story(self):
+        weather = [(i, "[날씨] 내일 전국 비·눈…강원 산지 대설", True) for i in ("yna", "R2", "R3", "L1", "L2", "L3")]
+        obituaries = [(i, "[부고] 홍길동씨 별세 외", True) for i in ("yna", "R2", "R3", "L1", "L2", "L3")]
+        self.assertEqual([s["lead"]["title"] for s in self.found(extra=weather + obituaries)[0]], [STORY])
+
+    def test_a_different_story_on_the_same_topic_is_not_similar(self):
+        # L1 only ran a rally story whose text mentions the resignation: related, but not the same event.
+        db = sagak.open_db(":memory:")
+        self.addCleanup(db.close)
+        about = "탄핵 소추에 반발한 서울북부지방법원장이 사의를 표명했다. 법원 내부가 술렁이고 있다."
+        rows = [(i, STORY, about) for i in ("yna", "R1", "R2", "R3", "R4")]
+        rows += [("L1", "주말 광화문 집회에 수만 명", "주말 광화문 집회에 수만 명이 모였다. 탄핵 소추에 반발한 목소리도 나왔다")]
+        rows += [(f"L{n}", OTHER[n - 2], "") for n in (2, 3, 4)]
+        for n, (source, title, text) in enumerate(rows):
+            db.execute("INSERT INTO articles VALUES(?,?,?,?,?,1)", (f"https://e.kr/{n}", source, title, text, NOW - 10 * HOUR + n))
+        for s in SOURCES:
+            db.execute("INSERT INTO watch VALUES(?,?,?)", (s["id"], NOW - 20 * HOUR, NOW))
+        seen = []
+        for headline in (0, sagak.HEADLINE):
+            with unittest.mock.patch.object(sagak, "HEADLINE", headline), unittest.mock.patch.object(sagak, "SHOWN", 5):
+                (story,) = sagak.stories(db, SOURCES, NOW)
+            seen.append(story["status"]["L1"])
+        self.assertEqual(seen, ["similar", "absent"])
+
+    def test_a_story_needs_enough_outlets_new_or_old(self):
+        self.assertEqual(len(self.found(shown=6)[0]), 0)
+        self.assertEqual(len(self.found(shown=6, age=2 * HOUR)[0]), 0)
+        self.assertEqual(len(self.found(shown=5, age=2 * HOUR)[0]), 1)
+
+    def test_sections(self):
+        story, db = self.run_day()  # 진보 0/4, 중도 1/1, 보수 4/4: more than half, sides weighing the same
+        everyone = story | {"status": dict.fromkeys(story["status"], "covered")}
+        thin = story | {"status": story["status"] | {"R1": "absent", "R2": "absent", "R3": "absent"}}
+        flagged = thin | {"under": {"side": "보수", "ran": 1, "of": 4, "expected": 2.5, "chance": 0.01}}
+        stories = [s | {"lead": s["lead"] | {"title": t}} for s, t in
+                   ((story, "〔절반〕"), (everyone, "〔모두〕"), (thin, "〔얇음〕"), (flagged, "〔덜다룸〕"))]
+        page = sagak.render(stories, SOURCES, db.execute("SELECT * FROM watch").fetchall(), 9, NOW)
+        self.assertLess(page.index("주요 뉴스"), page.index("〔모두〕"))
+        self.assertLess(page.index("〔모두〕"), page.index("〔덜다룸〕"))
+        self.assertLess(page.index("〔덜다룸〕"), page.index("〔절반〕"))
+        self.assertNotIn("〔얇음〕", page)  # 중도 1/1 and 보수 1/4 is not more than half
+        self.assertIn("전체 <b>3</b>", page)
+        self.assertEqual(page.count('class="zoom"'), 3)  # every story has its big chart, inside the row
+        self.assertNotIn("<details open", page)           # and none is opened until clicked
+
+    def test_status_from_database(self):
+        for left_watched, want in ((True, "absent"), (False, "unknown")):
+            status = self.run_day(left_watched)[0]["status"]
+            # R2 is known only from its whole-site sitemap and still counts.
+            self.assertEqual((status["L1"], status["R1"], status["R2"]), (want, "covered", "covered"))
+
+    def test_sitemap_articles_never_start_a_story(self):
+        sports = [(i, "한국시리즈 7차전 우승 확정", False) for i in ("R1", "R2", "R3", "L1")]
+        self.assertEqual(self.run_day(extra=sports)[0]["lead"]["title"], STORY)
+
+    def test_wire_copy_is_marked(self):
+        a = {"source": "R1", "title": "[속보] " + STORY}
+        self.assertTrue(sagak.copies_wire(a, [{"source": "yna", "title": STORY + "(종합)"}]))
+        self.assertFalse(sagak.copies_wire(a, [{"source": "R2", "title": STORY}]))
+
+    def test_every_outlet_gets_its_own_seat_inside_its_block(self):
+        for sizes in ([4, 1, 4], [9, 8, 12], [20, 20, 20], [4, 3, 7, 4, 7]):
+            blocks = sagak.seats(sizes)
+            self.assertEqual([len(places) for places, _, _ in blocks], sizes)
+            spots = [(r * math.cos(a), r * math.sin(a)) for places, _, _ in blocks for a, r in places]
+            self.assertGreater(min(math.dist(p, q) for p, q in itertools.combinations(spots, 2)), 0.05)
+            self.assertAlmostEqual(blocks[-1][2], 0)
+            for places, left, right in blocks:
+                self.assertTrue(all(left >= a >= right - 1e-9 for a, _ in places))
+
+    def test_crawl_delay_is_kept_and_a_bad_reply_is_only_an_error(self):
+        site = {"https://slow.kr/robots.txt": b"User-agent: *\nCrawl-delay: 3600", "https://slow.kr/rss": b"not xml"}
+        with unittest.mock.patch.object(sagak, "get", site.__getitem__):
+            sagak.robots.cache_clear()
+            source = {"feeds": "https://slow.kr/rss"}
+            self.assertEqual(sagak.fetch(source, asked=time.time() - 600), (None, None))
+            feeds, error = sagak.fetch(source, asked=time.time() - 3700)
+        self.assertEqual(feeds, [])
+        self.assertIn("ParseError", error)
+
+    def test_a_skipped_visit_leaves_the_watched_span_alone(self):
+        db = sagak.open_db(":memory:")
+        self.addCleanup(db.close)
+        db.execute("INSERT INTO watch VALUES('a', 1, 2)")
+        with unittest.mock.patch.object(sagak, "fetch", lambda source, asked: (None, None)):
+            sagak.ingest(db, [{"id": "a", "name": "a"}])
+        self.assertEqual(db.execute("SELECT * FROM watch").fetchall(), [("a", 1, 2)])
+        self.assertEqual(db.execute("SELECT * FROM asked").fetchall(), [])
+
+    def test_a_young_story_shows_no_verdict(self):
+        story, db = self.run_day()
+        pages = []
+        for young in (False, True):
+            story["young"] = young
+            pages.append(sagak.render([story, story], SOURCES, db.execute("SELECT * FROM watch").fetchall(), 9, NOW))
+        ran, known = sagak.tally(story, SOURCES)[2][1:]
+        self.assertIn(f"<b>{ran}</b>/{known}", pages[0])
+        self.assertIn(f"<b>{ran}</b></span>", pages[1])
+        self.assertNotIn(f"<b>{ran}</b>/", pages[1])
+
+    def test_the_list_is_sorted_by_skew(self):
+        story, db = self.run_day()
+        stories = [story | {"under": None, "skew": k, "lead": story["lead"] | {"title": f"이야기 {k}"}} for k in (10, -60, 30)]
+        page = sagak.render(stories, SOURCES, db.execute("SELECT * FROM watch").fetchall(), 9, NOW)
+        rest = page.split("한쪽으로 치우친 순")[1]
+        self.assertLess(rest.index("이야기 30"), rest.index("이야기 10"))
+        self.assertIn("진보 쪽 60", page)
+
+    def test_page_escapes_feed_text(self):
+        story, db = self.run_day()
+        story["lead"]["title"] = "<script>alert(1)</script>"
+        story["under"] = {"side": "진보", "ran": 0, "of": 4, "expected": 2.1, "chance": 0.04}
+        page = sagak.render([story], SOURCES, db.execute("SELECT * FROM watch").fetchall(), 9, NOW)
+        self.assertNotIn("<script>alert", page)
+        self.assertNotIn("{{", page)
+        self.assertIn("진보 매체가 덜 다룬 <b>1</b>", page)
+        self.assertIn("진보 매체 4곳 가운데 한 곳도 쓰지 않았습니다. 평소 보도량대로라면 2.1곳", page)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#2a2e35">
+<title>사각: 어느 쪽이 덜 다뤘나</title>
+<link rel="preload" href="fonts/NanumSquareNeo-ExtraBold.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: "NanumSquare Neo"; font-weight: 400; font-display: swap; src: url(fonts/NanumSquareNeo-Regular.woff2) format("woff2"); }
+@font-face { font-family: "NanumSquare Neo"; font-weight: 800; font-display: swap; src: url(fonts/NanumSquareNeo-ExtraBold.woff2) format("woff2"); }
+
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#fff, #2a2e35);
+  --ink: light-dark(#000, #fff);
+  --soft: light-dark(#585e68, #b4bac4);
+  --lift: light-dark(#eef0f3, #363b44);
+  --blind: #000;                                 /* the unseen angle: used for nothing else */
+  --left: light-dark(#0a4db3, #86b6ff);
+  --right: light-dark(#d81e2c, #ff878d);
+  --left-soft: light-dark(#5a8bd6, #5e8ed6);     /* 중도진보 and 중도보수: lighter in light mode, dimmer in dark */
+  --right-soft: light-dark(#e0646d, #d9636a);
+  --mid: light-dark(#8b929d, #a5acb7);
+  --tally: 64px;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 112px; }
+[hidden] { display: none !important; }
+body { margin: 0 auto; max-width: 1168px; padding: 0 24px 96px; background: var(--page); color: var(--ink);
+  font: 400 16px/1.6 "NanumSquare Neo", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+  word-break: keep-all; overflow-wrap: anywhere; -webkit-tap-highlight-color: transparent; }
+h1, h2, h3, h4, p, figure { margin: 0; }
+a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--left); outline-offset: 2px; }
+.skip { position: absolute; left: -999px; } .skip:focus { left: 24px; top: 8px; z-index: 3; background: var(--page); padding: 8px; }
+.soft { color: var(--soft); font-size: 14px; }
+.진보 { --c: var(--left); } .중도진보 { --c: var(--left-soft); } .중도 { --c: var(--mid); }
+.중도보수 { --c: var(--right-soft); } .보수 { --c: var(--right); }
+
+header { display: grid; grid-template-columns: auto 1fr; gap: 4px 28px; align-items: end; padding: 36px 0 24px; }
+h1 { font-size: 52px; font-weight: 800; line-height: 1; letter-spacing: -.06em; }
+
+form { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 0; background: var(--page); }
+form label { position: relative; padding: 7px 12px; cursor: pointer; touch-action: manipulation; font-size: 15px; }
+form label:hover { background: var(--lift); }
+form input { position: absolute; inset: 0; opacity: 0; cursor: pointer; margin: 0; }
+form label:has(:checked) { background: var(--ink); color: var(--page); font-weight: 800; }
+form label:has(:focus-visible) { outline: 3px solid var(--left); outline-offset: 2px; }
+form b { font-variant-numeric: tabular-nums; margin-left: 4px; }
+select { font: inherit; font-size: 15px; padding: 6px 8px; border: 0; border-radius: 0; background: var(--lift); color: var(--ink); cursor: pointer; }
+
+.tally { display: grid; grid-template-columns: repeat(3, var(--tally)); text-align: center; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--soft); }
+.tally b { font-size: 20px; font-weight: 800; color: var(--c); }
+.tally .중도, .panel .중도 { --c: var(--soft); }
+.tally i { display: none; font-style: normal; }
+
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ran { fill: var(--c); } .absent { fill: none; stroke: var(--mid); } .similar, .unknown { fill: var(--mid); }
+.blind { fill: var(--blind); }
+.shade { --left: #6ea6ff; --left-soft: #4a7fd0; --right: #ff4d57; --right-soft: #c8434b; --mid: #b9bec7; }
+svg text { font-size: 14px; text-anchor: middle; fill: var(--soft); }
+svg a text, svg .shade text { fill: var(--ink); } svg .shade text { fill: #b9bec7; } svg .shade a text { fill: #fff; font-weight: 800; }
+svg a:hover text { text-decoration: underline; }
+
+#newer { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 3; padding: 12px 20px; border: 0; background: var(--ink); color: var(--page); font: inherit; font-weight: 800; cursor: pointer; touch-action: manipulation; }
+
+.skew { white-space: nowrap; }
+.skew i { position: relative; display: inline-block; width: 48px; height: 6px; margin: 0 6px; background: var(--lift); vertical-align: 1px; }
+.skew i::before { content: ""; position: absolute; left: calc(50% - 1px); top: -2px; bottom: -2px; width: 2px; background: var(--soft); }
+.skew i::after { content: ""; position: absolute; top: 0; bottom: 0; width: calc(var(--s) / 2); background: var(--c); }
+.skew.진보 i::after { right: 50%; } .skew.보수 i::after { left: 50%; }
+
+.flag { display: inline-block; background: var(--blind); color: #fff; font-weight: 800; font-size: 14px; line-height: 1; padding: 7px 9px; }
+h2, h3 { font-weight: 800; letter-spacing: -.02em; text-wrap: pretty; }
+
+.zoom { max-width: 760px; margin: 0 auto; padding: 28px 0 4px; }  /* a story opened: the chamber with every outlet named */
+.zoom .tally { grid-template-columns: repeat(3, 1fr); margin-top: 14px; font-size: 18px; }
+.zoom .tally b { font-size: 30px; } .zoom .tally i { display: inline; margin-right: 8px; font-weight: 800; color: var(--c); }
+figcaption { display: grid; gap: 6px; margin-top: 12px; }
+figcaption .key { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 22px; }
+figcaption svg { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }
+
+.part { margin-top: 44px; }
+.head { position: sticky; top: 54px; z-index: 1; display: grid; grid-template-columns: 1fr auto; align-items: end; padding: 6px 0 10px; background: var(--page); }
+.head h2 { font-size: 20px; line-height: 1.4; } .head .tally span { font-weight: 800; color: var(--c); }
+summary { cursor: pointer; list-style: none; touch-action: manipulation; } summary::-webkit-details-marker { display: none; }
+.row { content-visibility: auto; contain-intrinsic-size: auto 78px; }
+.row > summary { display: grid; grid-template-columns: 104px minmax(0, 1fr) auto; gap: 24px; align-items: center; padding: 8px 0; }
+.row > summary:hover, .row[open] > summary { background: var(--lift); }
+.row h3 { font-size: 18px; font-weight: 400; line-height: 1.45; letter-spacing: -.015em; }
+.row[open] h3 { font-weight: 800; }
+.row.under { contain-intrinsic-size: auto 150px; }
+.row.under > summary { grid-template-columns: 196px minmax(0, 1fr) auto; padding: 14px 0; }
+.row.under h3 { font-size: 22px; font-weight: 800; line-height: 1.4; letter-spacing: -.025em; margin: 10px 0 4px; }
+.row[open] > summary { display: block; }  /* opened, the big chart below takes over from the small one */
+.row[open] > summary > svg, .row[open] > summary > .tally { display: none; }
+.row[open] .skew i, .row > summary:hover .skew i { background: var(--page); }
+
+.panel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; padding: 20px 0 36px; }
+.panel h4 { font-size: 16px; font-weight: 800; color: var(--c); margin-bottom: 10px; }
+.panel ul { list-style: none; margin: 0 0 18px; padding: 0; } .panel li { margin-bottom: 14px; line-height: 1.5; }
+.panel a { text-decoration: none; } .panel a:hover { text-decoration: underline; }
+.panel dl { margin: 0; } .panel dt { font-size: 14px; font-weight: 800; } .panel dd { margin: 0 0 10px; }
+
+footer { margin-top: 72px; } footer summary { font-weight: 800; } footer p { max-width: 72ch; margin: 12px 0; }
+table { border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; } th { text-align: left; } th, td { padding: 5px 28px 5px 0; vertical-align: top; }
+
+@media (max-width: 760px) {
+  body { padding: 0 16px 64px; }
+  header { grid-template-columns: 1fr; padding: 24px 0 14px; } h1 { font-size: 44px; margin-bottom: 10px; }
+  form { position: static; } form label { padding: 9px 10px; font-size: 14px; }
+  .part { margin-top: 32px; } .head { top: 0; } .head .tally { display: none; }
+  .zoom { padding-top: 16px; }
+  .row > summary, .row.under > summary { grid-template-columns: 84px minmax(0, 1fr); gap: 6px 16px; align-items: start; padding: 12px 0; }
+  .row.under > summary { grid-template-columns: 108px minmax(0, 1fr); } .row h3 { font-size: 17px; } .row.under h3 { font-size: 19px; }
+  .row > summary .tally { grid-column: 2; grid-template-columns: repeat(3, auto); justify-content: start; gap: 14px; font-size: 13px; }
+  .row > summary .tally b { font-size: 15px; } .row > summary .tally i { display: inline; margin-right: 4px; }
+  .panel { grid-template-columns: 1fr; gap: 12px; } table { display: block; overflow-x: auto; }
+}
+@media (max-width: 560px) {  /* phones: outlet names would be too small to read, so the squares grow instead */
+  .zoom svg text { display: none; }
+  .zoom > svg path:not(.blind) { transform-box: fill-box; transform-origin: center; transform: scale(1.5); }
+}
+</style>
+
+<a class="skip" href="#stories">이야기 목록으로 건너뛰기</a>
+<header>
+  <h1 translate="no">사각</h1>
+  <div>
+    <p>같은 뉴스를 어느 쪽 매체가 쓰고, 어느 쪽이 덜 다뤘는지 봅니다.</p>
+    <p class="soft">{{updated}}에 매체 {{n_sources}}곳의 최근 사흘 기사 {{n_articles}}건을 모았습니다. 진보·중도·보수 매체를 같은 무게로 쳐서 절반 넘게 다룬 정치·사회 이야기와, 한쪽이 덜 다룬 이야기 {{n_stories}}개를 싣습니다.</p>
+  </div>
+</header>
+
+<form autocomplete="off">
+  <label><input type="radio" name="view" value="" checked>전체 <b>{{n_stories}}</b></label>
+  <label><input type="radio" name="view" value="진보">진보 매체가 덜 다룬 <b>{{n_left}}</b></label>
+  <label><input type="radio" name="view" value="보수">보수 매체가 덜 다룬 <b>{{n_right}}</b></label>
+  <select name="src" aria-label="이 매체가 보도한 이야기만 보기"><option value="">모든 매체</option>{{options}}</select>
+</form>
+
+<main id="stories">{{stories}}
+  <p id="none" aria-live="polite" hidden>조건에 맞는 이야기가 없습니다. ‘덜 다룬’은 각 매체의 평소 보도량에 견주어 한쪽이 눈에 띄게 적게 쓴 이야기에만 붙습니다. ‘전체’나 ‘모든 매체’를 골라 보세요.</p>
+</main>
+
+<div role="status"><button type="button" id="newer" hidden>새로 모은 기사 보기</button></div>
+
+<footer>
+  <details>
+    <summary>매체 분류와 수집 구간</summary>
+    <p class="soft">성향 분류는 sources.csv에 사람이 적어 넣은 판단이며, 근거 번호는 README의 연구 목록을 가리킵니다. 동의하지 않으면 고쳐서 다시 실행하세요. 수집 구간은 빠짐없이 지켜봤다고 볼 수 있는 가장 최근 시간대입니다.</p>
+    <table><thead><tr><th>매체<th>분류<th>근거<th>수집 구간</thead><tbody>{{watch}}</tbody></table>
+  </details>
+  <p class="soft">이 페이지에는 네이버에서 제공한 나눔스퀘어 네오 글꼴이 적용되어 있습니다.</p>
+</footer>
+
+<script>
+const form = document.forms[0], stories = [...document.querySelectorAll("[data-src]")], parts = [...document.querySelectorAll(".part")];
+form.oninput = () => {
+  const view = form.view.value, src = form.src.value;
+  for (const s of stories) s.hidden = (view && s.dataset.under !== view) || (src && !s.dataset.src.split(" ").includes(src));
+  for (const p of parts) p.hidden = !p.querySelector(".row:not([hidden])");
+  document.getElementById("none").hidden = stories.some(s => !s.hidden);
+  history.replaceState({ view, src }, "");  // survives a reload
+};
+form.onsubmit = () => false;
+if (history.state) { form.view.value = history.state.view; form.src.value = history.state.src; }
+form.oninput();
+
+// Every update rewrites stamp.js, which calls stamp(). It is a script because a page opened from disk cannot fetch().
+const newer = document.getElementById("newer");
+let touched = Date.now();
+for (const type of ["pointermove", "pointerdown", "keydown", "scroll"]) addEventListener(type, () => { touched = Date.now(); }, { passive: true });
+newer.onclick = () => location.reload();
+window.stamp = time => {
+  if (time <= {{stamp}}) return;
+  const reading = document.querySelector("details[open]") || (!document.hidden && Date.now() - touched < 60000);
+  if (reading) newer.hidden = false; else location.reload();
+};
+setInterval(() => {
+  const s = document.createElement("script");
+  s.src = "stamp.js?" + Date.now();
+  s.onload = s.onerror = () => s.remove();
+  document.head.append(s);
+}, 60000);
+</script>
+</html>

@@ -1,0 +1,634 @@
+#!/usr/bin/env python3
+"""sagak (사각): which Korean outlets covered a story, and which side of the press covered it less."""
+import argparse, csv, functools, gzip, html, itertools, math, re, shutil, sqlite3, sys, time
+import urllib.error, urllib.parse, urllib.request, urllib.robotparser
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+UA = "sagak/0.1 (personal RSS reader)"
+KST = timezone(timedelta(hours=9))
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+HOUR = 3600
+WINDOW = 72 * HOUR  # articles older than this are not compared
+LEANS = ("진보", "중도진보", "중도", "중도보수", "보수")  # labels in sources.csv, left to right
+# The counts and the 덜 다룬 test use three sides: 중도진보 is on the 진보 side, 중도보수 on the 보수 side.
+SIDE = {"진보": "진보", "중도진보": "진보", "중도": "중도", "중도보수": "보수", "보수": "보수"}
+SIDES = ("진보", "중도", "보수")
+WIRES = ("yna", "newsis")
+
+# Tuned on one day of real politics/society feeds (2026-12-16); re-check if you add other sections.
+SAME = 0.28   # similarity to join a story: 0.26 starts merging stories, 0.34 starts splitting them
+NEAR = 0.14   # an outlet with anything this close is never called absent; by 0.18 same-event pieces slip through
+HEADLINE = 0.25  # ...unless no headline of its is this close to one in the story. Checked by hand on 105 such
+                 # pairs: below 0.25, 66 of 71 were a different story on the same topic, not the same event
+# Not news: weather, obituaries, horoscopes, personnel lists, schedules, rate tables. Matched against headlines.
+OFFTOPIC = re.compile(r"날씨|기온|체감온도|아침 최저|낮 최고|영하권|미세먼지|부고|부음|[모부]친상|빙[모부]상|장[인모]상|"
+                      r"발인|운세|MBTI|띠별|별자리|\[인사\]|주요\s*일정|\[게시판\]|로또|외국환시세|"
+                      r"흐리고|맑고|비·눈|눈·비|비나 눈|비 또는 눈|산지\s*(최대\s*)?\d+\s*(㎝|cm)", re.I)  # not 한파/추위: 한파 쉼터, 취업한파
+GRACE = 6 * HOUR  # how long an outlet gets to pick a story up before silence counts
+SHOWN = 7  # outlets that must have run a story before it appears at all, new or flagged
+MAIN = 0.5  # after GRACE, an unflagged story stays only if more than this share ran it, each side weighing the same
+TOP = 0.87  # 주요 뉴스: about 22 of 25. A story 22 ran makes it unless all three missing are 진보, or all three 중도
+FLUKES = 0.006  # share of stories each side may be flagged on by luck alone (about 1 in 170); higher flags more
+SLANT = 0.8  # how far real stories stray from habit (log-odds); fitted on 2026-12-18, where 0.5 to 1 fit about as well
+
+
+# ---------- ingest ----------
+
+def when(s):
+    """Feed date -> epoch seconds, or None. Covers the malformed variants Korean feeds emit."""
+    s = re.sub(r"([+-]\d\d):(\d\d)$", r"\1\2", (s or "").strip().replace(",", ", "))
+    s = re.sub(r"(\d\d) (0[1-9]|1[0-2]) (?=\d{4})", lambda m: f"{m[1]} {MONTHS[int(m[2]) - 1]} ", s)
+    for parse in (datetime.fromisoformat, parsedate_to_datetime):
+        try:
+            d = parse(s)
+        except (ValueError, TypeError):
+            continue
+        return int((d if d.tzinfo else d.replace(tzinfo=KST)).timestamp())
+
+
+def clean(s):
+    s = re.sub(r"&?(quot|hellip|middot|[lr][sd]quo);", r"&\1;", s or "")  # 프레시안 drops the "&"
+    s = re.sub(r"</?[a-zA-Z!][^>]*>", " ", html.unescape(html.unescape(s)).replace("<![CDATA[", "").replace("]]>", ""))
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def clean_link(s):
+    """Drop tracking params so one article found in two feeds is one row. None if not http(s)."""
+    s = re.sub(r"[?&](utm_\w+|ref|plink|cooper)=[^&]*", "", html.unescape((s or "").strip()))
+    return s.rstrip("/") if re.match(r"https?://", s) else None
+
+
+def parse_feed(xml):
+    """RSS or Google News sitemap -> (is it a sitemap, [(link, title, text, time)])"""
+    root = ET.fromstring(xml.strip())
+    sitemap = root.tag.endswith("urlset")
+    out = []
+    for item in root.iter(root.tag.replace("urlset", "url") if sitemap else "item"):
+        f = {}
+        for c in item.iter():
+            f.setdefault(c.tag.split("}")[-1], c.text)
+        link, title = clean_link(f.get("loc") or f.get("link")), clean(f.get("title"))
+        if link and title:
+            text = clean(f.get("description")) or clean(f.get("encoded"))
+            out.append((link, title, text[:200], when(f.get("publication_date") or f.get("pubDate") or f.get("date"))))
+    return sitemap, out
+
+
+def get(url):
+    request = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(request, timeout=20) as r:
+        body = gzip.GzipFile(fileobj=r) if r.headers.get("Content-Encoding") == "gzip" else r
+        return body.read(5_000_000)
+
+
+@functools.lru_cache
+def robots(site, day):
+    """The site's robots.txt. `day` is only there so that a long --watch reads it again every day."""
+    rp = urllib.robotparser.RobotFileParser()
+    try:
+        text = get(site + "/robots.txt").decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code not in (404, 410):  # no robots.txt means no rules; any other failure means we don't know them
+            raise OSError(f"could not read robots.txt ({e})")
+        text = ""
+    rp.parse(text.splitlines())
+    return rp
+
+
+def fetch(source, asked=0):
+    """-> (parsed feeds, error or None). Feeds are None if the site wants a longer pause since we last `asked`."""
+    feeds = []
+    try:
+        for url in source["feeds"].split():
+            rules = robots("{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(url)), time.time() // 86400)
+            if not rules.can_fetch(UA, url):
+                return feeds, "robots.txt disallows " + url
+            if time.time() < asked + (rules.crawl_delay(UA) or 0):
+                return None, None
+            feeds.append(parse_feed(get(url)))
+            if not feeds[-1][1]:
+                return feeds, "empty feed " + url
+    except Exception as e:  # whatever one outlet sends back, the others still have to load
+        return feeds, f"{type(e).__name__}: {e}"
+    return feeds, None
+
+
+def open_db(path):
+    db = sqlite3.connect(path, timeout=120)  # a second run waits for the first to finish saving
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS articles(
+            link TEXT PRIMARY KEY, source TEXT, title TEXT, text TEXT, at INTEGER,
+            topical INTEGER);  -- 1: came from a politics/society feed, 0: only from the whole-site sitemap
+        -- Unbroken spans we can vouch for: anything the outlet put in its feeds then, we saw.
+        CREATE TABLE IF NOT EXISTS watch(source TEXT, since INTEGER, until INTEGER);
+        CREATE TABLE IF NOT EXISTS asked(source TEXT PRIMARY KEY, at INTEGER);  -- last visit, even a failed one
+    """)
+    return db
+
+
+def store(db, source, feeds, complete, now):
+    """Save items. If every feed loaded, also record how far back this fetch lets us see."""
+    items = {}
+    for sitemap, entries in feeds:
+        for link, title, text, at in entries:
+            old = items.get(link, ("", "", None, False))
+            first = min(filter(None, (old[2], at)), default=None)  # 국민일보's RSS dates run up to a day late
+            items[link] = (old[0] or title, old[1] or text, first, old[3] or not sitemap)
+    db.executemany("""INSERT INTO articles VALUES(?,?,?,?,?,?)
+                      ON CONFLICT(link) DO UPDATE SET topical = max(topical, excluded.topical)""",
+                   [(link, source, title, text, min(at or now, now), topical)
+                    for link, (title, text, at, topical) in items.items()])
+    if complete:
+        # A sitemap lists everything the outlet published, so it alone decides how far back we can see.
+        # 10th percentile, not the oldest: some feeds pin one very old item.
+        whole = [entries for sitemap, entries in feeds if sitemap] or [entries for _, entries in feeds]
+        since = 0
+        for entries in whole:
+            dates = sorted(min(at, now) for *_, at in entries if at)
+            since = max(since, dates[len(dates) // 10] if dates else now)
+        last = db.execute("SELECT rowid, until FROM watch WHERE source=? ORDER BY until DESC", (source,)).fetchone()
+        if last and since <= last[1]:
+            db.execute("UPDATE watch SET until=?, since=min(since,?) WHERE rowid=?", (now, since, last[0]))
+        else:
+            db.execute("INSERT INTO watch VALUES(?,?,?)", (source, since, now))
+    db.commit()
+
+
+def ingest(db, sources):
+    asked = dict(db.execute("SELECT source, at FROM asked"))
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(fetch, sources, [asked.get(s["id"], 0) for s in sources]))
+        for s, (feeds, error) in zip(sources, results):
+            if feeds is None:
+                continue
+            now = int(time.time())
+            db.execute("INSERT OR REPLACE INTO asked VALUES(?,?)", (s["id"], now))
+            store(db, s["id"], feeds, error is None, now)
+            if error:
+                print(f"  {s['name']}: {error}", file=sys.stderr)
+    # Sitemaps add thousands of rows a day that are useless once their stories have passed.
+    db.execute("DELETE FROM articles WHERE topical = 0 AND at < ?", (time.time() - WINDOW - 24 * HOUR,))
+    db.commit()
+
+
+# ---------- stories ----------
+
+def grams(s, n=2):
+    """Character n-grams inside words: copes with Korean particles without a morphological analyser."""
+    return Counter(w[i:i + n] for w in re.findall(r"\w+", s.lower()) for i in range(max(1, len(w) - n + 1)))
+
+
+def vectors(articles):
+    """Unit-length TF-IDF vectors; the headline counts double."""
+    counts = []
+    for a in articles:
+        c = grams(a["text"])
+        for g, n in grams(a["title"]).items():
+            c[g] += 2 * n
+        counts.append(c)
+    df = Counter(g for c in counts for g in c)
+    out = []
+    for c in counts:
+        v = {g: (1 + math.log(n)) * math.log(len(counts) / df[g]) for g, n in c.items() if df[g] > 1}
+        norm = math.sqrt(sum(x * x for x in v.values())) or 1
+        out.append({g: x / norm for g, x in v.items()})
+    return out
+
+
+def group(vecs):
+    """One pass in time order: join the most similar story so far, else start one.
+    -> [(article indexes, summed vector)]"""
+    groups, index = [], defaultdict(dict)  # index: gram -> {group: weight}
+    for i, v in enumerate(vecs):
+        score = similar(v, index)
+        k, best = max(score.items(), key=lambda kv: kv[1], default=(None, 0))
+        if best < SAME:
+            k = len(groups)
+            groups.append(([], Counter()))
+        members, total = groups[k]
+        members.append(i)
+        for g, x in v.items():
+            total[g] += x
+        norm = math.sqrt(sum(x * x for x in total.values())) or 1
+        for g, x in total.items():
+            index[g][k] = x / norm
+    return groups
+
+
+def similar(v, index):
+    """-> {group: cosine similarity} for every group sharing anything with this article"""
+    score = Counter()
+    for g, x in v.items():
+        for k, w in index.get(g, {}).items():
+            score[k] += x * w
+    return score
+
+
+def copies_wire(a, earlier):
+    """Headline nearly identical to one a wire service ran first."""
+    def key(t):
+        return set(grams(re.sub(r"\[(속보|단독)\]|\((종합\d*보?|상보)\)", "", t), 3))
+    mine = key(a["title"])
+    return a["source"] not in WIRES and any(
+        len(mine & k) >= 0.8 * len(mine | k) for k in (key(b["title"]) for b in earlier if b["source"] in WIRES))
+
+
+def ways(weights):
+    """[k] = combined weight of every way to pick exactly k of these outlets"""
+    out = [1.0]
+    for w in weights:
+        out = [a + b * w for a, b in zip(out + [0], [0] + out)]
+    return out
+
+
+def strengths(games):
+    """How readily each outlet runs a story, whatever the story's size. games: [{outlet: did it run this one?}]
+
+    Fitted so that, given how many outlets ran each story, every outlet is expected to run
+    exactly as many stories as it did. Raw percentages would not be: they mix up an outlet that
+    runs everything with one that only joins the big stories.
+    """
+    ran = Counter(i for g in games for i, did in g.items() if did)
+    seen = Counter(i for g in games for i in g)
+    weight = {i: (ran[i] + 0.5) / (seen[i] - ran[i] + 0.5) for i in seen}
+    for _ in range(40):
+        expected = Counter()
+        for g in games:
+            n = sum(g.values())
+            if not n:
+                continue
+            ids = list(g)
+            before, after = [[1.0]], [[1.0]]  # ways() for the outlets up to, and from, each position
+            for i, k in zip(ids, reversed(ids)):
+                before.append([a + b * weight[i] for a, b in zip(before[-1] + [0], [0] + before[-1])])
+                after.append([a + b * weight[k] for a, b in zip(after[-1] + [0], [0] + after[-1])])
+            for k, i in enumerate(ids):
+                left, right = before[k], after[len(ids) - 1 - k]
+                others = sum(x * right[n - 1 - m] for m, x in enumerate(left) if 0 <= n - 1 - m < len(right))
+                expected[i] += weight[i] * others / before[-1][n]
+        weight = {i: w * (ran[i] + 0.5) / (expected[i] + 0.5) for i, w in weight.items()}
+    return weight
+
+
+def spread(mine, theirs, total):
+    """If `total` of these outlets ran a story: [k] = chance that exactly k were mine, and that k or fewer were"""
+    a, b = ways(mine), ways(theirs)
+    split = [a[k] * b[total - k] if k < len(a) and total - k < len(b) else 0 for k in range(total + 1)]
+    split = [x / sum(split) for x in split]
+    return split, [round(t, 9) for t in itertools.accumulate(split)]
+
+
+def skew(left, right, total, ran):
+    """-100 to 100: how much more the 보수 side ran a story than habit predicts; negative for the 진보 side.
+
+    left/right: strengths of each side's outlets; ran: how many of the left ones ran it, out of total.
+    The slant (log of how much the odds shifted towards one side) is averaged over what the split allows,
+    starting from how far stories usually stray (SLANT), so thin evidence stays near 0. Shown as Yule's Q.
+    """
+    split, _ = spread(left, right, total)
+    grid = [x / 20 for x in range(-160, 161)]
+    post = [split[ran] * math.exp(-t * ran - t * t / 2 / SLANT ** 2) / sum(p * math.exp(-t * k) for k, p in enumerate(split))
+            for t in grid]
+    return round(100 * math.tanh(sum(t * p for t, p in zip(grid, post)) / sum(post) / 2))
+
+
+def mark_undercovered(found, lean_of):
+    """Set story["under"] where one side ran it less than its outlets' habits predict, else None.
+
+    Suppose lean made no difference. Then, given how many outlets ran a story in total, the odds of
+    every split between the two sides are known exactly. A side is marked when its share of the
+    split is unlikely. The side with fewer active outlets can rarely look unlikely, so one cutoff
+    for both would flag the bigger side by luck far more often. Each side gets the cutoff that
+    gives it the same expected number of lucky flags: FLUKES of the stories.
+    """
+    games = [{i: state == "covered" for i, state in s["status"].items()
+              if i in s["watched"] and state in ("covered", "absent") and lean_of[i] != "중도"} for s in found]
+    weight = strengths(games)
+    for s, g in zip(found, games):
+        s["under"] = None
+        # Outlets that ran it while we weren't watching count as having run it, as on the card.
+        ran = {i: did for i, did in g.items()} | {i: True for i, state in s["status"].items()
+                                                  if state == "covered" and lean_of[i] != "중도"}
+        left = [i for i in ran if lean_of[i] == "진보"]
+        s["skew"] = skew([weight.get(i, 1) for i in left], [weight.get(i, 1) for i in ran if i not in left],
+                         sum(ran.values()), sum(ran[i] for i in left))
+    for side in ("진보", "보수"):
+        rows, outcomes = [], Counter()  # outcomes: {tail chance: how many stories should land there by luck}
+        for s, g in zip(found, games):
+            mine, theirs = [i for i in g if lean_of[i] == side], [i for i in g if lean_of[i] != side]
+            split, tail = spread([weight[i] for i in mine], [weight[i] for i in theirs], sum(g.values()))
+            outcomes.update({t: x for t, x in zip(tail, split) if x})
+            # An outlet we only started watching later may still have run it. That can clear a side, never mark it.
+            late = [i for i, state in s["status"].items() if state == "covered" and i not in g and lean_of[i] == side]
+            split, tail = spread([weight.get(i, 1) for i in mine + late], [weight[i] for i in theirs],
+                                 sum(g.values()) + len(late))
+            ran = sum(g[i] for i in mine) + len(late)
+            rows.append((s, {"side": side, "ran": ran, "of": len(mine + late), "chance": tail[ran],
+                             "expected": sum(k * x for k, x in enumerate(split))}))
+        cutoff = lucky = 0
+        for chance, x in sorted(outcomes.items()):
+            lucky += x
+            if lucky > FLUKES * sum(bool(s["watched"]) for s in found):  # a story nobody was watching can't be flagged
+                break
+            cutoff = chance
+        for s, under in rows:
+            if under["chance"] <= cutoff and not (s["under"] and s["under"]["chance"] <= under["chance"]):
+                s["under"] = under
+
+
+def stories(db, sources, now):
+    """Politics/society feeds define the stories; whole-site sitemaps then show who else ran them."""
+    lean_of = {s["id"]: SIDE[s["lean"]] for s in sources}
+    articles = [dict(zip(("link", "source", "title", "text", "at", "topical"), r)) for r in db.execute(
+        "SELECT * FROM articles WHERE at > ? ORDER BY topical DESC, at, link", (now - WINDOW,))
+        if r[1] in lean_of and not OFFTOPIC.search(r[2])]
+    watch = db.execute("SELECT source, since, until FROM watch").fetchall()
+    vecs = vectors(articles)
+    n_topical = sum(a["topical"] for a in articles)
+    groups = [g for g in group(vecs[:n_topical]) if len({articles[i]["source"] for i in g[0]}) >= 2]
+
+    index = defaultdict(dict)
+    for k, (_, total) in enumerate(groups):
+        norm = math.sqrt(sum(x * x for x in total.values())) or 1
+        for g, x in total.items():
+            index[g][k] = x / norm
+    near = defaultdict(set)
+    typical = {}
+    heads = vectors([a | {"text": ""} for a in articles])  # headlines alone tell the same event from the same topic
+    core = [list(members) for members, _ in groups]  # the story's own headlines, before loose matches join below
+    for i, v in enumerate(vecs):
+        for k, x in similar(v, index).items():
+            typical[i, k] = x
+            if x >= NEAR and articles[i]["source"] not in near[k] and any(
+                    sum(y * heads[j].get(g, 0) for g, y in heads[i].items()) >= HEADLINE for j in core[k]):
+                near[k].add(articles[i]["source"])
+            # One event can end up as two groups, so an article counts for every story it matches.
+            if x >= SAME and i not in groups[k][0]:
+                groups[k][0].append(i)
+
+    out = []
+    for k, (members, _) in enumerate(groups):
+        arts = sorted((articles[i] for i in members), key=lambda a: a["at"])
+        ran = {a["source"] for a in arts}
+        start = arts[0]["at"]
+        if len(ran) < SHOWN or arts[-1]["at"] < now - 24 * HOUR:
+            continue
+        watched = {s for s, since, until in watch if since <= start and until >= start + GRACE}
+        status = {s: "covered" if s in ran else "similar" if s in near[k] else "absent" if s in watched else "unknown"
+                  for s in lean_of}
+        # Headline: the most typical one, from a 중도 outlet when there is one.
+        lead = max(members, key=lambda i: (lean_of[articles[i]["source"]] == "중도", typical.get((i, k), 0)))
+        out.append({"lead": articles[lead], "start": start, "status": status, "watched": watched,
+                    "young": now < start + GRACE,
+                    "articles": [a | {"wire": copies_wire(a, arts[:n])} for n, a in enumerate(arts)]})
+    # One event can come out as two stories with nearly the same articles: keep the bigger one.
+    kept = []
+    for s in sorted(out, key=lambda s: -len(s["articles"])):
+        links = {a["link"] for a in s["articles"]}
+        if all(len(links & other) < 0.9 * len(links) for _, other in kept):
+            kept.append((s, links))
+    out = [s for s, _ in kept]
+    mark_undercovered(out, lean_of)
+    return sorted(out, key=lambda s: (-list(s["status"].values()).count("covered"), -s["start"]))
+
+
+# ---------- page ----------
+
+e = html.escape
+
+
+ARCS = (0.6, 0.8, 1)  # rows of seats, as a share of the chamber's radius
+
+
+def seats(sizes):
+    """Seat plan like a parliament's: one block per side on three arcs, with an aisle between blocks.
+    -> for each block, its places [(angle, radius)] from the left, and the angles of its two edges"""
+    arcs, aisle = ARCS, 0.16
+    spaces = [max(size - len(arcs), 1) for size in sizes]  # seats sit flush with the edges: n seats, n - 1 spaces
+    aisles = [(n > 0) + (n < len(sizes) - 1) for n in range(len(sizes))]
+    gap = (math.pi * sum(arcs) - len(arcs) * aisle * sum(aisles)) / sum(spaces)
+    blocks, left = [], math.pi
+    for n, (size, space, sides) in enumerate(zip(sizes, spaces, aisles)):
+        right = left - (space * gap + len(arcs) * aisle * sides) / sum(arcs)
+        room = [max(r * (left - right) - aisle * sides, 0) for r in arcs]
+        counts = [0] * len(arcs)
+        for _ in range(size):  # each seat goes to the arc where it leaves the widest spacing
+            k = max(range(len(arcs)), key=lambda k: room[k] / counts[k] if counts[k] else math.inf)
+            counts[k] += 1
+        places = [(left - (aisle * (n > 0) + room[k] * (m / (counts[k] - 1) if counts[k] > 1 else 0.5)) / r, r)
+                  for k, r in enumerate(arcs) for m in range(counts[k])]
+        blocks.append((sorted(places, key=lambda p: (-p[0], -p[1])), left, right))
+        left = right
+    return blocks
+
+
+def chart(story, sources, big=False):
+    """One square per outlet, always in the same seat. The side that covered less sits in the dark."""
+    radius, half, base, margin = (340, 9, 40, 44) if big else (50, 4, 6, 7)
+    inner = half * 0.4
+    under = story["under"] and story["under"]["side"]
+    sides = [[s for s in sources if s["lean"] == lean] for lean in LEANS]
+    w = radius + margin
+    dark = ""
+    first = {a["source"]: a for a in reversed(story["articles"])}
+    body = ""
+    blocks = seats([len(side) for side in sides])
+    for n, (lean, side, (places, left, right)) in enumerate(zip(LEANS, sides, blocks)):
+        shade = " shade" if SIDE[lean] == under else ""
+        if lean == under:
+            # A piece of the ring over both blocks of that side: along the outer wall, across, back along the inner wall.
+            edge, way = (blocks[n + 1][2], -1) if n == 0 else (blocks[n - 1][1], 1)
+            hole = round(radius * ARCS[0] - margin * 1.15)  # outlet names hang towards the middle
+            dark = (f'<path class="blind" d="M{way * w} {base}V0A{w} {w} 0 0 {int(way < 0)} '
+                    f'{w * math.cos(edge):.1f} {-w * math.sin(edge):.1f}L{hole * math.cos(edge):.1f} {-hole * math.sin(edge):.1f}'
+                    f'A{hole} {hole} 0 0 {int(way > 0)} {way * hole} 0V{base}z"/>')
+        paths = defaultdict(str)
+        for s, (angle, r) in zip(side, places):
+            state = story["status"][s["id"]]
+            out_x, out_y = math.cos(angle), -math.sin(angle)  # points from the middle of the chamber to this seat
+            x, y = radius * r * out_x, radius * r * out_y
+            h = {"covered": half, "absent": half * 0.86, "similar": inner, "unknown": inner / 2}[state]
+            u, v = 2 * h * out_x, 2 * h * out_y
+            # Turned to face the middle: one pair of sides runs along the arc, the other across it.
+            square = f"M{x - (u - v) / 2:.2f} {y - (u + v) / 2:.2f}l{-v:.2f} {u:.2f} {u:.2f} {v:.2f} {v:.2f} {-u:.2f}z"
+            css = "ran" if state == "covered" else state
+            if not big:
+                paths[css] += square
+                continue
+            seat = f'<path class="{css}" d="{square}"/><text x="{x:.1f}" y="{y + 28:.1f}">{e(s["name"])}</text>'
+            if s["id"] in first:
+                seat = f'<a href="{e(first[s["id"]]["link"])}" target="_blank" rel="noopener noreferrer">{seat}</a>'
+            body += f'<g class="{lean}{shade}">{seat}</g>'
+        if paths:
+            body += f'<g class="{lean}{shade}">' + "".join(
+                f'<path class="{css}" d="{d}"/>' for css, d in paths.items()) + "</g>"
+    label = ", ".join(f"{lean} {ran}/{known}" for lean, ran, known in tally(story, sources))
+    return (f'<svg viewBox="{-w} {-w} {2 * w} {w + base}" stroke-width="{2 if big else 1}" '
+            f'role="{"group" if big else "img"}" aria-label="보도한 매체 수: {label}">{dark}{body}</svg>')
+
+
+def tally(story, sources):
+    """-> [(lean, outlets that ran it, outlets we can judge)]"""
+    out = []
+    for side in SIDES:
+        states = [story["status"][s["id"]] for s in sources if SIDE[s["lean"]] == side]
+        out.append((side, states.count("covered"), states.count("covered") + states.count("absent")))
+    return out
+
+
+def clock(t):
+    d = datetime.fromtimestamp(t, KST)
+    return f"{d.month}월 {d.day}일 {d:%H:%M}"
+
+
+def panel(story, sources):
+    """Every headline side by side, then who did not run it."""
+    out = ""
+    for lean in SIDES:
+        names = {s["id"]: s["name"] for s in sources if SIDE[s["lean"]] == lean}
+        items = "".join(
+            f'<li><a href="{e(a["link"])}" target="_blank" rel="noopener noreferrer">{e(a["title"])}</a><br>'
+            f'<span class="soft">{e(names[a["source"]])}, {clock(a["at"])}'
+            f'{" (통신사 제목과 거의 같음)" if a["wire"] else ""}</span></li>'
+            for a in sorted(story["articles"], key=lambda a: list(story["status"]).index(a["source"]))
+            if a["source"] in names)
+        rest = ""
+        for state, title in (("absent", "보도 안 함"), ("similar", "비슷한 기사만 있음"), ("unknown", "판단할 수 없음")):
+            who = [name for i, name in names.items() if story["status"][i] == state]
+            rest += f'<dt>{title}</dt><dd class="soft">{e(", ".join(who))}</dd>' if who else ""
+        out += f'<section class="{lean}"><h4>{lean}</h4><ul>{items}</ul><dl>{rest}</dl></section>'
+    return f'<div class="panel">{out}</div>'
+
+
+def why(u):
+    ran = f'{u["ran"]}곳만 썼습니다' if u["ran"] else "한 곳도 쓰지 않았습니다"
+    return (f'{u["side"]} 매체 {u["of"]}곳 가운데 {ran}. 평소 보도량대로라면 {u["expected"]:.1f}곳이 썼을 이야기입니다. '
+            f'성향과 무관하게 이만큼 벌어질 확률은 {max(u["chance"], 0.01):.0%}&#8288;입니다.')
+
+
+def legend():
+    """Colour of each lean, then what each kind of square means."""
+    def swatch(css, h, text, lean="중도"):
+        return (f'<span class="{lean}"><svg viewBox="-9 -9 18 18" stroke-width="2" aria-hidden="true"><path class="{css}" '
+                f'd="M{-h} {-h}h{2 * h}v{2 * h}h{-2 * h}z"/></svg>{text}</span>')
+    states = (("ran", 9, "보도함"), ("absent", 8, "보도 안 함"), ("similar", 4, "비슷한 기사만 있음"), ("unknown", 2, "판단할 수 없음"))
+    return (f'<figcaption class="soft"><span class="key">{"".join(swatch("ran", 9, lean, lean) for lean in LEANS)}</span>'
+            f'<span class="key">{"".join(swatch(*state) for state in states)}</span></figcaption>')
+
+
+def show(story, sources):
+    """A row; opened, it shows the chamber with every outlet named, then every headline side by side."""
+    u = story["under"]
+    flag = f'<p class="flag">{u["side"]} 매체가 덜 다룬</p>' if u else ""
+    # While a story is young nobody counts as silent, so "3/3" would look like full coverage: show the bare count.
+    counts = "".join(f'<span class="{lean}"><i>{lean}</i><b>{ran if known or story["young"] else "–"}</b>'
+                     f'{f"/{known}" if known and not story["young"] else ""}</span>'
+                     for lean, ran, known in tally(story, sources))
+    ran = [i for i, state in story["status"].items() if state == "covered"]
+    k = story.get("skew", 0)
+    side = "보수" if k > 0 else "진보" if k < 0 else "중도"
+    everyone = all(state == "covered" for state in story["status"].values())  # then 치우침 is 0 by definition
+    meter = "" if story["young"] or everyone else (
+        f'<span class="skew {side}">치우침<i style="--s:{abs(k)}%" aria-hidden="true"></i>'
+        f'{f"{side} 쪽 {abs(k)}" if k else "0"}</span>')
+    when = f'<p class="soft">{clock(story["start"])} 첫 보도, 기사 {len(story["articles"])}건{" · " + meter if meter else ""}</p>'
+    data = f'data-under="{u["side"] if u else ""}" data-src="{e(" ".join(ran))}"'
+    return (f'<details class="row{" under" if u else ""}" {data}><summary>{chart(story, sources)}'
+            f'<div>{flag}<h3>{e(story["lead"]["title"])}</h3>'
+            f'{f"<p class=soft>{why(u)}</p><p class=soft>{meter}</p>" if u else when}</div>'
+            f'<div class="tally">{counts}</div></summary>'
+            f'<figure class="zoom">{chart(story, sources, big=True)}<div class="tally">{counts}</div>{LEGEND}</figure>'
+            f'{panel(story, sources)}</details>')
+
+
+def reach(story, sources):
+    """Share of outlets that ran it, with the three sides weighing the same however many outlets each has."""
+    size, ran = Counter(SIDE[s["lean"]] for s in sources), Counter()
+    for s in sources:
+        ran[SIDE[s["lean"]]] += story["status"][s["id"]] == "covered"
+    return sum(ran[side] / size[side] for side in size) / len(size)
+
+
+LEGEND = legend()
+
+
+def render(found, sources, watch, n_articles, now):
+    """주요 뉴스 (nearly every outlet ran it), then what one side covered less, the newest, and the rest by 치우침."""
+    groups = defaultdict(list)
+    for s in found:
+        r = reach(s, sources)
+        groups["under" if s["under"] else "top" if r >= TOP else "new" if s["young"] else "main" if r > MAIN else None
+               ].append(s)
+    groups["top"].sort(key=lambda s: -s["start"])
+    groups["under"].sort(key=lambda s: s["under"]["chance"])
+    groups["new"].sort(key=lambda s: -s["start"])
+    groups["main"].sort(key=lambda s: -abs(s.get("skew", 0)))
+    names = "".join(f'<span class="{side}">{side}</span>' for side in SIDES)
+
+    def part(text, note, rows):
+        rows = [show(s, sources) for s in rows]
+        return "" if not rows else (f'<section class="part"><div class="head"><h2>{text}</h2><div class="tally" aria-hidden="true">'
+                         f'{names}</div></div>{f"<p class=soft>{note}</p>" if note else ""}{"".join(rows)}</section>')
+    stories = (part("주요 뉴스", f"진보·중도·보수를 같은 무게로 쳐서, 매체 {len(sources)}곳 중 "
+                    f"{round(TOP * len(sources))}곳 이상이 다룬 이야기입니다.", groups["top"])
+               + part("한쪽이 덜 다룬 이야기", "", groups["under"])
+               + part("방금 나온 이야기", f"첫 보도 뒤 {GRACE // HOUR}시간이 안 된 이야기입니다. 안 쓴 매체는 아직 가리지 않습니다.",
+                      groups["new"])
+               + part("한쪽으로 치우친 순", "치우침은 매체마다의 평소 보도량에 견줘 한쪽 매체들이 이 이야기를 얼마나 더 다뤘는지를 "
+                      "0부터 100까지로 나타냅니다. 판단할 수 있는 매체가 적으면 0 쪽으로 줄여 잡습니다.", groups["main"]))
+    shown = [s for k in ("top", "under", "new", "main") for s in groups[k]]
+    latest = {src: (since, until) for src, since, until in sorted(watch, key=lambda w: w[2])}
+    values = {
+        "stamp": now, "updated": clock(now), "shown": SHOWN, "n_sources": len(sources), "n_articles": f"{n_articles:,}",
+        "n_stories": len(shown),
+        **{key: sum(s["under"]["side"] == side for s in groups["under"])
+           for key, side in (("n_left", "진보"), ("n_right", "보수"))},
+        "options": "".join(f'<option value="{e(s["id"])}">{e(s["name"])}</option>' for s in sources),
+        "stories": stories,
+        "watch": "".join(f'<tr><td>{e(s["name"])}<td>{s["lean"]}<td>{e(s["basis"])}<td>' + (
+            "{}부터 {}까지".format(*map(clock, latest[s["id"]])) if s["id"] in latest else "수집 실패") for s in sources),
+    }
+    page = (ROOT / "page.html").read_text(encoding="utf-8")
+    return re.sub(r"\{\{(\w+)\}\}", lambda m: str(values[m[1]]), page)
+
+
+def update(db, sources, out):
+    ingest(db, sources)
+    now = int(time.time())
+    found = stories(db, sources, now)
+    n = db.execute("SELECT count(*) FROM articles WHERE at > ?", (now - WINDOW,)).fetchone()[0]
+    out.write_text(render(found, sources, db.execute("SELECT * FROM watch").fetchall(), n, now), encoding="utf-8")
+    (out.parent / "stamp.js").write_text(f"stamp({now})")  # tells an open page that it is out of date
+    print(f"{clock(now)}  {len(found)} stories, {sum(bool(s['under']) for s in found)} undercovered by one side -> {out}",
+          flush=True)
+
+
+def main():
+    args = argparse.ArgumentParser(description="Which Korean outlets covered a story, and which side covered it less.")
+    args.add_argument("--watch", type=float, nargs="?", const=10, metavar="MINUTES",
+                      help="keep running and update every MINUTES (default 10, at least 5)")
+    minutes = args.parse_args().watch
+    with open(ROOT / "sources.csv", encoding="utf-8") as f:
+        sources = [s for s in csv.DictReader(f) if not s["id"].startswith("#")]  # "#" turns an outlet off
+    if bad := [s["id"] for s in sources if s["lean"] not in LEANS]:
+        sys.exit(f"sources.csv: lean must be one of {', '.join(LEANS)}: {', '.join(bad)}")
+    out = ROOT / "data" / "index.html"
+    shutil.copytree(ROOT / "fonts", out.parent / "fonts", dirs_exist_ok=True)
+    db = open_db(ROOT / "data" / "sagak.db")
+    update(db, sources, out)
+    while minutes is not None:
+        time.sleep(60 * max(minutes, 5))  # these are other people's servers
+        update(db, sources, out)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

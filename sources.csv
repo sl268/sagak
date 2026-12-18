@@ -1,0 +1,30 @@
+id,name,lean,basis,feeds
+hani,한겨레,진보,[1] [5] 위키백과,https://www.hani.co.kr/rss/politics/ https://www.hani.co.kr/rss/society/ https://www.hani.co.kr/sitemap/latest-articles
+khan,경향신문,진보,[5] 위키백과(영문판은 중도~중도진보),https://www.khan.co.kr/rss/rssdata/politic_news.xml https://www.khan.co.kr/rss/rssdata/society_news.xml https://www.khan.co.kr/sitemap/latest-articles.xml
+ohmynews,오마이뉴스,진보,[1] [5] 위키백과,https://rss.ohmynews.com/rss/politics.xml https://rss.ohmynews.com/rss/society.xml https://www.ohmynews.com/NWS_Web/View/latestnews.aspx
+pressian,프레시안,진보,[1] 위키백과,https://www.pressian.com/api/v3/site/rss/news https://www.pressian.com/sitemap/news.xml
+#mediatoday,미디어오늘,진보,[1] 위키백과,https://www.mediatoday.co.kr/sitemap.xml
+#sisain,시사IN,진보,위키백과,http://www.sisain.co.kr/sitemap.xml
+#mindle,민들레,진보,근거 자료 없음,https://www.mindlenews.com/rss/allArticle.xml https://www.mindlenews.com/sitemap.xml
+nocut,노컷뉴스,중도진보,"[1]은 진보 쪽, 정도는 판단",https://rss.nocutnews.co.kr/category/politics.xml https://rss.nocutnews.co.kr/category/society.xml https://www.nocutnews.co.kr/sitemap.xml
+jtbc,JTBC,중도진보,[2] '더 진보적이거나 덜 보수적' [4],https://news-ex.jtbc.co.kr/v1/get/rss/section/politics https://news-ex.jtbc.co.kr/v1/get/rss/section/society https://news.jtbc.co.kr/sitemaps/latest-articles
+kbs,KBS,중도진보,[1] [4] 단 [2]는 정권 따라 변동,https://news.kbs.co.kr/sitemap/recentNewsList.xml
+yna,연합뉴스,중도,근거 자료 없음,https://www.yna.co.kr/rss/politics.xml https://www.yna.co.kr/rss/society.xml https://www.yna.co.kr/news-sitemap3.xml https://www.yna.co.kr/news-sitemap4.xml https://www.yna.co.kr/news-sitemap5.xml https://www.yna.co.kr/news-sitemap6.xml
+newsis,뉴시스,중도,근거 자료 없음,https://www.newsis.com/RSS/politics.xml https://www.newsis.com/RSS/society.xml https://www.newsis.com/newsis_news_google.xml
+hankookilbo,한국일보,중도,[6] [7] 위키백과,https://www.hankookilbo.com/sitemap/latest-articles
+seoul,서울신문,중도,위키백과,https://www.seoul.co.kr/sitemap/sitemap_latestArticle
+kmib,국민일보,중도,위키백과,https://www.kmib.co.kr/rss/data/kmibPolRss.xml https://www.kmib.co.kr/rss/data/kmibSocRss.xml https://www.kmib.co.kr/rss/data/sitemap/recentArticlelist.xml
+sbs,SBS,중도,[4]는 보수 쪽,https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=01&plink=RSSREADER https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=03&plink=RSSREADER
+mbn,MBN,중도,[2]는 중간 [4]는 보수 쪽,https://www.mbn.co.kr/rss/politics/ https://www.mbn.co.kr/rss/society/ https://www.mbn.co.kr/google/sitemap/recent_news/mbn_recentNews_sitemap0.xml
+joongang,중앙일보,중도보수,[1] [5] 위키백과(영문판 온건 보수),https://www.joongang.co.kr/sitemap/latest-articles
+segye,세계일보,중도보수,위키백과(국문판은 중도),https://www.segye.com/Articles/RSSList/segye_politic.xml https://www.segye.com/Articles/RSSList/segye_society.xml
+mk,매일경제,중도보수,위키백과(영문판 'moderate'),https://www.mk.co.kr/rss/30200030/ https://www.mk.co.kr/rss/50400012/ https://www.mk.co.kr/sitemap/latest-articles/
+hankyung,한국경제,중도보수,"경제지, 정도는 판단",https://www.hankyung.com/feed/politics https://www.hankyung.com/feed/society https://www.hankyung.com/sitemap/latest-article.xml
+chosun,조선일보,보수,[1] [5] 위키백과,https://www.chosun.com/arc/outboundfeeds/rss/category/politics/?outputType=xml https://www.chosun.com/arc/outboundfeeds/rss/category/national/?outputType=xml
+donga,동아일보,보수,[1] [5] 위키백과,https://rss.donga.com/politics.xml https://rss.donga.com/national.xml https://www.donga.com/sitemap/donga-newsmap.xml
+munhwa,문화일보,보수,[1] 위키백과,https://www.munhwa.com/sitemap/latest-articles
+tvchosun,TV조선,보수,[1] [2] [3],https://news.tvchosun.com/site/data/rss/politics.xml https://news.tvchosun.com/site/data/rss/national.xml
+channela,채널A,보수,[1] [2] [3],https://ichannela.com/sitemap/news-sitemap.do
+newdaily,뉴데일리,보수,위키백과,https://www.newdaily.co.kr/sitemap.xml
+dailian,데일리안,보수,위키백과,https://center.dailian.co.kr/sitemap/newssitemap.xml
+#pennmike,펜앤마이크,보수,위키백과,https://www.pennmike.com/rss/allArticle.xml http://www.pennmike.com/sitemap.xml
