@@ -685,14 +685,15 @@ def update_code():
         if not member.isfile() or not parts or ".." in parts or parts[0] == "data" or Path(member.name).is_absolute():
             continue
         new, target = archive.extractfile(member).read(), ROOT.joinpath(*parts)
+        if (parts == ("sources.csv",) and target.exists() and target.read_bytes() != new and base.exists()
+                and fingerprint(target) != base.read_text().strip()):
+            target, kept = ROOT / "sources.csv.new", True  # edited here since: keep the edits
         if target.exists() and target.read_bytes() == new:
             continue
-        if parts == ("sources.csv",) and base.exists() and fingerprint(target) != base.read_text().strip():
-            target, kept = ROOT / "sources.csv.new", True  # edited here since: keep the edits
         target.parent.mkdir(parents=True, exist_ok=True)
         (temporary := target.with_name(target.name + ".part")).write_bytes(new)
         os.replace(temporary, target)  # never leave a half-written file behind
-        changed.append("/".join(parts))
+        changed.append(target.relative_to(ROOT).as_posix())
     if not kept and (ROOT / "data").exists():
         base.write_text(fingerprint(ROOT / "sources.csv"))
     print(f"Updated: {', '.join(changed)}" if changed else "Already up to date.")

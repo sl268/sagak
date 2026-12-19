@@ -320,7 +320,10 @@ class Undercovered(unittest.TestCase):
                 if edited:
                     self.assertEqual((root / "sources.csv").read_bytes(), b"my labels")
                     self.assertEqual((root / "sources.csv.new").read_bytes(), b"labels v2")
-                    self.assertIn("sources.csv.new", said)
+                    self.assertIn("Updated: sagak.py, sources.csv.new, fonts/a.woff2", said)
+                    again = run(root)  # nothing new upstream: say so, and still point at the waiting file
+                    self.assertTrue(again.startswith("Already up to date."))
+                    self.assertIn("sources.csv.new", again)
                 else:
                     self.assertEqual((root / "sources.csv").read_bytes(), b"labels v2")
                     self.assertFalse((root / "sources.csv.new").exists())
