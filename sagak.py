@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """sagak (사각): which Korean outlets covered a story, and which side of the press covered it less."""
-import argparse, csv, functools, gzip, html, itertools, math, re, shutil, sqlite3, ssl, subprocess, sys, time
-import webbrowser
+import argparse, csv, functools, gzip, hashlib, html, io, itertools, math, os, re, shutil, sqlite3, ssl, subprocess, sys
+import tarfile, time, webbrowser
 import urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 UA = "sagak/0.1 (personal RSS reader)"
+CODE = "https://github.com/sl268/sagak/archive/main.tar.gz"  # what --update installs
 KST = timezone(timedelta(hours=9))
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 HOUR = 3600
@@ -83,12 +84,12 @@ def parse_feed(xml):
     return sitemap, out
 
 
-def get(url, context=None):
+def get(url, context=None, limit=5_000_000):
     request = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Encoding": "gzip"})
     try:
         with urllib.request.urlopen(request, timeout=20, context=context) as r:
             body = gzip.GzipFile(fileobj=r) if r.headers.get("Content-Encoding") == "gzip" else r
-            return body.read(5_000_000)
+            return body.read(limit)
     except urllib.error.URLError as e:
         if context or sys.platform != "win32" or not isinstance(e.reason, ssl.SSLCertVerificationError):
             raise
@@ -96,7 +97,7 @@ def get(url, context=None):
         # TLS meets them, and Python only reads the ones already there. A visit with curl.exe makes Windows
         # fetch the root; then try again with the store read afresh (from 3.12, Python keeps the first one).
         fetch_windows_root("{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(url)))
-        return get(url, ssl.create_default_context())
+        return get(url, ssl.create_default_context(), limit)
 
 
 @functools.lru_cache
@@ -669,12 +670,46 @@ def update(db, sources, out):
           flush=True)
 
 
+def fingerprint(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
+def update_code():
+    """Replace this folder's program with the latest from GitHub. data/ is left alone, and so is a sources.csv
+    the user has edited: the new one is then saved beside it as sources.csv.new."""
+    archive = tarfile.open(fileobj=io.BytesIO(get(CODE, limit=50_000_000)), mode="r:*")
+    changed, kept = [], False
+    base = ROOT / "data" / "sources.base"  # fingerprint of sources.csv as it last came from GitHub
+    for member in archive.getmembers():
+        parts = Path(member.name).parts[1:]  # drop the "sagak-main/" the archive wraps everything in
+        if not member.isfile() or not parts or ".." in parts or parts[0] == "data" or Path(member.name).is_absolute():
+            continue
+        new, target = archive.extractfile(member).read(), ROOT.joinpath(*parts)
+        if target.exists() and target.read_bytes() == new:
+            continue
+        if parts == ("sources.csv",) and base.exists() and fingerprint(target) != base.read_text().strip():
+            target, kept = ROOT / "sources.csv.new", True  # edited here since: keep the edits
+        target.parent.mkdir(parents=True, exist_ok=True)
+        (temporary := target.with_name(target.name + ".part")).write_bytes(new)
+        os.replace(temporary, target)  # never leave a half-written file behind
+        changed.append("/".join(parts))
+    if not kept and (ROOT / "data").exists():
+        base.write_text(fingerprint(ROOT / "sources.csv"))
+    print(f"Updated: {', '.join(changed)}" if changed else "Already up to date.")
+    if kept:
+        print("sources.csv was edited here, so it was kept. The new one is in sources.csv.new.")
+
+
 def main():
     args = argparse.ArgumentParser(description="Which Korean outlets covered a story, and which side covered it less.")
     args.add_argument("--watch", type=float, nargs="?", const=10, metavar="MINUTES",
                       help="keep running and update every MINUTES (default 10, at least 5)")
     args.add_argument("--open", action="store_true", help="open the page in your browser once it is built")
+    args.add_argument("--update", action="store_true",
+                      help="install the latest version from GitHub (keeps data/ and an edited sources.csv), then stop")
     options = args.parse_args()
+    if options.update:
+        return update_code()
     minutes = options.watch
     with open(ROOT / "sources.csv", encoding="utf-8") as f:
         sources = [s for s in csv.DictReader(f) if not s["id"].startswith("#")]  # "#" turns an outlet off
@@ -682,6 +717,8 @@ def main():
         sys.exit(f"sources.csv: lean must be one of {', '.join(LEANS)}: {', '.join(bad)}")
     out = ROOT / "data" / "index.html"
     shutil.copytree(ROOT / "fonts", out.parent / "fonts", dirs_exist_ok=True)
+    if not (base := out.parent / "sources.base").exists():  # sources.csv as installed, so --update can tell edits
+        base.write_text(fingerprint(ROOT / "sources.csv"))
     db = open_db(ROOT / "data" / "sagak.db")
     update(db, sources, out)
     if options.open:

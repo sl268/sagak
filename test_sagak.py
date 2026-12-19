@@ -283,6 +283,50 @@ class Undercovered(unittest.TestCase):
                 self.assertIn("https://www.kmib.co.kr/robots.txt", run.call_args[0][0])
                 self.assertEqual(run.call_args[0][0][0], "curl.exe")
 
+    def test_update_replaces_the_program_and_keeps_data_and_edited_labels(self):
+        import contextlib, hashlib, io, tarfile, tempfile
+        from pathlib import Path
+
+        def archive(files):
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+                for name, body in files.items():
+                    info = tarfile.TarInfo("sagak-main/" + name)
+                    info.size = len(body)
+                    tar.addfile(info, io.BytesIO(body))
+            return buf.getvalue()
+        latest = archive({"sagak.py": b"new", "sources.csv": b"labels v2", "fonts/a.woff2": b"font",
+                          "../escape": b"no", "data/sagak.db": b"no"})
+
+        def run(root):
+            out = io.StringIO()
+            with unittest.mock.patch.object(sagak, "ROOT", root), \
+                    unittest.mock.patch.object(sagak, "get", return_value=latest), contextlib.redirect_stdout(out):
+                sagak.update_code()
+            return out.getvalue()
+        for edited in (False, True):
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder) / "sagak-main"
+                (root / "data").mkdir(parents=True)
+                (root / "sagak.py").write_bytes(b"old")
+                (root / "data" / "sagak.db").write_bytes(b"articles")
+                (root / "data" / "sources.base").write_text(hashlib.sha256(b"labels v1").hexdigest())
+                (root / "sources.csv").write_bytes(b"my labels" if edited else b"labels v1")
+                said = run(root)
+                self.assertEqual((root / "sagak.py").read_bytes(), b"new")
+                self.assertEqual((root / "fonts" / "a.woff2").read_bytes(), b"font")
+                self.assertEqual((root / "data" / "sagak.db").read_bytes(), b"articles")  # data/ is never touched
+                self.assertFalse((Path(folder) / "escape").exists())
+                if edited:
+                    self.assertEqual((root / "sources.csv").read_bytes(), b"my labels")
+                    self.assertEqual((root / "sources.csv.new").read_bytes(), b"labels v2")
+                    self.assertIn("sources.csv.new", said)
+                else:
+                    self.assertEqual((root / "sources.csv").read_bytes(), b"labels v2")
+                    self.assertFalse((root / "sources.csv.new").exists())
+                    self.assertEqual(run(root).strip(), "Already up to date.")
+                self.assertFalse(list(root.rglob("*.part")))
+
     def test_robots_longest_rule_wins(self):
         def ok(text, url):
             return sagak.Robots(text).allowed(url)
