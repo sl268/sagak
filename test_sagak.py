@@ -253,6 +253,36 @@ class Undercovered(unittest.TestCase):
         self.assertEqual(feeds, [])
         self.assertIn("ParseError", error)
 
+    def test_windows_fetches_a_missing_root_certificate_then_retries(self):
+        import io, ssl, urllib.error, urllib.request
+        contexts, fresh = [], ssl.create_default_context()  # stands in for the Windows store, read again
+
+        def urlopen(request, timeout, context=None):
+            contexts.append(context)
+            if context is None:  # the store Python loaded first lacks the root
+                raise urllib.error.URLError(ssl.SSLCertVerificationError("unable to get local issuer certificate"))
+            reply = io.BytesIO(b"<rss/>")
+            reply.headers = {}
+            return reply
+        for platform, curl_runs in (("win32", 1), ("darwin", 0)):
+            sagak.fetch_windows_root.cache_clear()
+            contexts.clear()
+            with unittest.mock.patch.object(sys, "platform", platform), \
+                    unittest.mock.patch.object(urllib.request, "urlopen", urlopen), \
+                    unittest.mock.patch.object(sagak.subprocess, "run") as run, \
+                    unittest.mock.patch.object(ssl, "create_default_context", return_value=fresh):
+                if curl_runs:
+                    self.assertEqual(sagak.get("https://www.kmib.co.kr/rss/data/kmibPolRss.xml"), b"<rss/>")
+                    self.assertEqual(sagak.get("https://www.kmib.co.kr/rss/data/kmibSocRss.xml"), b"<rss/>")
+                    self.assertIs(contexts[1], fresh)  # retried with the store read again
+                else:
+                    with self.assertRaises(urllib.error.URLError):
+                        sagak.get("https://www.kmib.co.kr/rss/data/kmibPolRss.xml")
+            self.assertEqual(run.call_count, curl_runs)  # once per site, and only on Windows
+            if curl_runs:
+                self.assertIn("https://www.kmib.co.kr/robots.txt", run.call_args[0][0])
+                self.assertEqual(run.call_args[0][0][0], "curl.exe")
+
     def test_robots_longest_rule_wins(self):
         def ok(text, url):
             return sagak.Robots(text).allowed(url)

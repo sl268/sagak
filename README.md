@@ -22,6 +22,7 @@ curl.exe -L -o sagak.zip https://github.com/sl268/sagak/archive/main.zip; tar -x
 
 - Python 3.9 이상이면 되고, 따로 설치할 패키지는 없습니다. 맥에는 기본으로 들어 있습니다. 처음 실행할 때 개발자 도구 설치 창이 뜨면 설치한 뒤 같은 줄을 다시 실행하세요. Windows에서 `py`를 찾을 수 없다고 나오면 [python.org](https://www.python.org/downloads/)에서 Python을 설치하세요.
 - 같은 줄을 다시 실행하면 최신 코드로 바뀌고, 모아 둔 기사는 그대로 남습니다.
+- Windows에서 국민일보처럼 일부 매체가 인증서 오류(`CERTIFICATE_VERIFY_FAILED`)를 내면, 사각이 `curl.exe`로 그 사이트에 한 번 접속해 Windows가 빠진 루트 인증서를 받게 한 뒤 다시 시도합니다. 그래도 안 되면 브라우저로 그 사이트에 한 번 들어갔다가 다시 실행하세요.
 - 모든 것은 내 컴퓨터의 `sagak-main` 폴더 안에서만 돌아갑니다.
 
 ## 쓰는 법
@@ -173,6 +174,7 @@ curl.exe -L -o sagak.zip https://github.com/sl268/sagak/archive/main.zip; tar -x
 
 - Python 3.9 or later, no packages to install. Macs have it built in; if a window asks to install the developer tools the first time, install them and run the same line again. On Windows, if `py` is not found, install Python from [python.org](https://www.python.org/downloads/).
 - Running the same line again updates the code and keeps the articles collected so far.
+- On Windows, if an outlet such as 국민일보 fails with `CERTIFICATE_VERIFY_FAILED`, sagak visits that site once with `curl.exe` so Windows fetches the missing root certificate, then tries again. If it still fails, open the site once in a browser and run again.
 - Everything runs on your own machine, inside the `sagak-main` folder.
 
 ## Use

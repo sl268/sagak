@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """sagak (사각): which Korean outlets covered a story, and which side of the press covered it less."""
-import argparse, csv, functools, gzip, html, itertools, math, re, shutil, sqlite3, sys, time, webbrowser
+import argparse, csv, functools, gzip, html, itertools, math, re, shutil, sqlite3, ssl, subprocess, sys, time
+import webbrowser
 import urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -82,11 +83,30 @@ def parse_feed(xml):
     return sitemap, out
 
 
-def get(url):
+def get(url, context=None):
     request = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Encoding": "gzip"})
-    with urllib.request.urlopen(request, timeout=20) as r:
-        body = gzip.GzipFile(fileobj=r) if r.headers.get("Content-Encoding") == "gzip" else r
-        return body.read(5_000_000)
+    try:
+        with urllib.request.urlopen(request, timeout=20, context=context) as r:
+            body = gzip.GzipFile(fileobj=r) if r.headers.get("Content-Encoding") == "gzip" else r
+            return body.read(5_000_000)
+    except urllib.error.URLError as e:
+        if context or sys.platform != "win32" or not isinstance(e.reason, ssl.SSLCertVerificationError):
+            raise
+        # Windows downloads some root certificates (NAVER's, which 국민일보 uses) only the first time its own
+        # TLS meets them, and Python only reads the ones already there. A visit with curl.exe makes Windows
+        # fetch the root; then try again with the store read afresh (from 3.12, Python keeps the first one).
+        fetch_windows_root("{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(url)))
+        return get(url, ssl.create_default_context())
+
+
+@functools.lru_cache
+def fetch_windows_root(site):
+    """Once per site: request its robots.txt with curl.exe, which Windows 10 and later include."""
+    try:
+        subprocess.run(["curl.exe", "-sI", "-A", UA, "--max-time", "20", site + "/robots.txt"],
+                       capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        pass  # no curl.exe: the retry fails and reports the certificate error as before
 
 
 class Robots:
