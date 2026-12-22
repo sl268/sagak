@@ -232,6 +232,23 @@ class Titles(unittest.TestCase):
         self.assertAlmostEqual(use["R1"]["서울"], 1.0)
         self.assertIn('"소통', sagak.pieces('김민석 "소통 희망"'))
 
+    def test_each_side_shows_the_words_only_it_added(self):
+        rows = [("L1", "김민석, 학생들 만나 소통…경청하겠다"), ("yna", "몸 낮춘 김민석, 학생들 만나 소통"),
+                ("R1", "김민석 학생들 만나 소통…선긋기에"), ("R2", "김민석 학생들 만나 소통 2714명")]
+        rows += [(i, "김민석 학생들 만나 소통") for i in ("L2", "L3", "L4", "R3", "R4")]
+        added = sagak.added_words(arts(*rows), LEAN)
+        self.assertEqual({side: [w for w, _ in ws] for side, ws in added.items()},
+                         {"진보": ["경청하겠다"], "중도": ["낮춘"], "보수": ["선긋기"]})
+        self.assertEqual(added["보수"][0][1], ["R1"])
+        self.assertEqual(sagak.added_words(arts(*[r for r in rows if r[0] != "yna"]), LEAN)["중도"], [])
+
+    def test_a_word_two_outlets_share_is_added_only_where_others_are_few(self):
+        rows = [(i, "김민석 학생들 만나 소통 백기") for i in ("R1", "R2")] + [(i, "김민석 학생들 만나 소통") for i in
+                                                                    ("L1", "L2", "L3", "L4", "yna", "R3", "R4")]
+        self.assertEqual(sagak.added_words(arts(*rows), LEAN)["보수"], [("백기", ["R1", "R2"])])  # 1 of 8 others
+        rows += [("L1", "김민석 백기")]
+        self.assertEqual(sagak.added_words(arts(*rows), LEAN)["보수"], [])  # now 2 of 8 others: not rare
+
     def test_cards_that_would_show_the_same_title_become_one(self):
         def story(links, title, near=()):
             return {"articles": [{"link": c, "title": title} for c in links], "near": set(near)}
@@ -571,6 +588,15 @@ class Undercovered(unittest.TestCase):
         self.assertIn("제목: yna", page)
         story["lead"]["title"] = "[포토]"
         self.assertIn("<h3>[포토]</h3>", sagak.render([story], SOURCES, watch, 9, NOW))  # nothing left: as published
+
+    def test_card_lists_the_words_each_side_added(self):
+        story, db = self.run_day()
+        story["added"] = {"진보": [("경청하겠다", ["L1"])], "중도": [], "보수": [("선긋기", ["R1"]), ("부족", ["R2", "R3"])]}
+        page = sagak.render([story], SOURCES, db.execute("SELECT * FROM watch").fetchall(), 9, NOW)
+        self.assertIn('덧붙인 말 <b class="진보">진보</b> 경청하겠다 · <b class="중도">중도</b> – · '
+                      '<b class="보수">보수</b> 선긋기, 부족</p>', page)
+        self.assertIn('<dt>덧붙인 말</dt><dd class="soft">선긋기 (R1), 부족 (R2, R3)</dd>', page)
+        self.assertEqual(page.count("<dt>덧붙인 말</dt>"), 2)  # 중도 added nothing: no empty entry
 
 
 if __name__ == "__main__":

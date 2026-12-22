@@ -571,6 +571,42 @@ def card(arts, near, lean_of, watch, now):
             "articles": [a | {"wire": copies_wire(a, arts[:n])} for n, a in enumerate(arts)]}
 
 
+# Words each side added: words an outlet put in its headlines that fewer than RARE of the card's other outlets used.
+# Our own rule, not a published method. Each outlet counts by the share of its headlines with the word, so one that
+# ran many headlines doesn't outweigh the rest. No score: on 2026-12-21..23 a number for how differently each side
+# worded a story could not be told apart from chance.
+RARE = 0.15
+PARTICLE = re.compile(r"(으로서|으로|에서|에게|에는|에선|까지|부터|이라며|이라고|라며|라고|하고|이며|과|와|은|는|이|가|을|를|에|의|도|로|만)$")
+
+
+def added_words(arts, lean_of, names=None):
+    """-> {side: [(word as published, [outlets that added it])]}, heaviest first (see RARE)"""
+    heads, shown = defaultdict(list), {}
+    for a in arts:
+        words = set()
+        for w in re.findall(r"\w+", bare(a["title"])):
+            if len(w) < 2 or re.search(r"[\d_]", w):
+                continue
+            trimmed = PARTICLE.sub("", w)
+            w = trimmed if len(trimmed) >= 2 else w
+            key = re.sub(r"\s", "", hangul(w, names))
+            shown.setdefault(key, w)
+            words.add(key)
+        heads[a["source"]].append(words)
+    use = {i: {w: n / len(ws) for w, n in Counter(w for s in ws for w in s).items()} for i, ws in heads.items()}
+    weight, who = defaultdict(float), defaultdict(list)
+    for i, used in use.items():
+        others = len(use) - 1
+        for w, u in used.items():
+            c = sum(w in use[j] for j in use if j != i) / others if others else 0
+            if c < RARE:
+                weight[lean_of[i], w] += u * (1 - c)
+                who[lean_of[i], w].append(i)
+    return {side: [(shown[w], who[side, w]) for (_, w) in sorted((k for k in weight if k[0] == side),
+                                                                key=lambda k: (-weight[k], shown[k[1]]))]
+            for side in SIDES}
+
+
 # Two cards that would pick the same title and share at least this share of the smaller card's articles are one event.
 # Our own rule, checked on 2026-12-21..23: 9 of the 12 pairs of cards that picked the same title shared half or more.
 JOIN = 0.5
@@ -638,6 +674,7 @@ def stories(db, sources, now):
     for s in sorted(out, key=lambda s: -len(s["articles"])):
         s["lead"] = pick_title(s["articles"], lean_of, names, used)
         used.add(bare(s["lead"]["title"]))
+        s["added"] = added_words(s["articles"], lean_of, names)
     mark_undercovered(out, lean_of)
     return sorted(out, key=lambda s: (-list(s["status"].values()).count("covered"), -s["start"]))
 
@@ -742,7 +779,9 @@ def panel(story, sources):
             f'{" (통신사 제목과 거의 같음)" if a["wire"] else ""}</span></li>'
             for a in sorted(story["articles"], key=lambda a: list(story["status"]).index(a["source"]))
             if a["source"] in names)
-        rest = ""
+        added = story.get("added", {}).get(lean)
+        rest = "" if not added else '<dt>덧붙인 말</dt><dd class="soft">{}</dd>'.format(", ".join(
+            f'{e(w)} ({e(", ".join(names.get(i, i) for i in who))})' for w, who in added))
         for state, title in (("absent", "보도 안 함"), ("similar", "비슷한 기사만 있음"), ("unknown", "판단할 수 없음")):
             who = [name for i, name in names.items() if story["status"][i] == state]
             rest += f'<dt>{title}</dt><dd class="soft">{e(", ".join(who))}</dd>' if who else ""
@@ -786,6 +825,10 @@ def show(story, sources):
     meter = " · " + meter if meter else ""
     lines = (f'<p class="soft">{why(u)}</p><p class="soft">{source}{meter}</p>' if u else
              f'<p class="soft">{source} · {clock(story["start"])} 첫 보도, 기사 {len(story["articles"])}건{meter}</p>')
+    if "added" in story:
+        lines += '<p class="soft added">덧붙인 말 ' + " · ".join(
+            f'<b class="{side}">{side}</b> {e(", ".join(w for w, _ in story["added"].get(side, [])[:3])) or "–"}'
+            for side in SIDES) + "</p>"
     data = f'data-under="{u["side"] if u else ""}" data-src="{e(" ".join(ran))}"'
     return (f'<details class="row{" under" if u else ""}" {data}><summary>{chart(story, sources)}'
             f'<div>{flag}<h3>{e(bare(lead["title"]) or lead["title"])}</h3>{lines}</div>'

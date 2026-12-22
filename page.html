@@ -52,7 +52,8 @@ select { font: inherit; font-size: 15px; padding: 6px 8px; border: 0; border-rad
 
 .tally { display: grid; grid-template-columns: repeat(3, var(--tally)); text-align: center; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--soft); }
 .tally b { font-size: 20px; font-weight: 800; color: var(--c); }
-.tally .중도, .panel .중도 { --c: var(--soft); }
+.tally .중도, .panel .중도, .added .중도 { --c: var(--soft); }
+.added b { font-weight: 800; color: var(--c); }
 .tally i { display: none; font-style: normal; }
 
 svg { display: block; width: 100%; height: auto; overflow: visible; }
