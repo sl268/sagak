@@ -32,6 +32,12 @@ HEADLINE = 0.25  # ...unless no headline of its is this close to one in the stor
 OFFTOPIC = re.compile(r"날씨|기온|체감온도|아침 최저|낮 최고|영하권|미세먼지|부고|부음|[모부]친상|빙[모부]상|장[인모]상|"
                       r"발인|운세|MBTI|띠별|별자리|\[인사\]|주요\s*일정|\[게시판\]|로또|외국환시세|"
                       r"흐리고|맑고|비·눈|눈·비|비나 눈|비 또는 눈|산지\s*(최대\s*)?\d+\s*(㎝|cm)", re.I)  # not 한파/추위: 한파 쉼터, 취업한파
+# Not facts: opinion pieces and ads are never collected. Matched only inside a bracket label at the start or end of a
+# headline; outlets whose addresses mark opinion also get a rule in sources.csv (column "opinion"). Our own list, not
+# a published one, checked on 2026-12-21..23 (KBS's [뉴스광장 …] is a news programme, so 광장 is not on it).
+OPINION = re.compile(r"사설|칼럼|시론|기고|논단|만평|기자의 눈|기자수첩|취재수첩|데스크|오피니언|독자위원회|에세이|특파원시선|"
+                     r"\bAD\b|광고|협찬")
+TAG = r"\[[^\]]{1,30}\]|【[^】]{1,30}】|<[^>]{1,30}>|〈[^〉]{1,30}〉"  # a bracket label
 # Hanja in headlines (美, 北, 李 …) are compared as Hangul. Readings are the standard ones, mostly in the form that
 # starts a word (李 이, 女 여; 習 시 as in 시진핑). WORDS is our own list, not a published one: single characters whose
 # meaning in headlines does not change, compared both ways because Korean headlines write both (북 and 북한).
@@ -94,6 +100,12 @@ def clean_link(s):
     """Drop tracking params so one article found in two feeds is one row. None if not http(s)."""
     s = re.sub(r"[?&](utm_\w+|ref|plink|cooper)=[^&]*", "", html.unescape((s or "").strip()))
     return s.rstrip("/") if re.match(r"https?://", s) else None
+
+
+def opinion(title, link="", rule=""):
+    """An opinion piece or an ad: a label at either end of the headline says so, or the outlet's address rule does."""
+    labels = re.findall(rf"^\s*(?:{TAG})|(?:{TAG})\s*$", title)
+    return any(OPINION.search(label) for label in labels) or bool(rule and re.search(rule, link))
 
 
 def parse_feed(xml):
@@ -221,8 +233,8 @@ def open_db(path):
     return db
 
 
-def store(db, source, feeds, complete, now):
-    """Save items. If every feed loaded, also record how far back this fetch lets us see."""
+def store(db, source, feeds, complete, now, rule=""):
+    """Save items, except opinion pieces. If every feed loaded, also record how far back this fetch lets us see."""
     items = {}
     for sitemap, entries in feeds:
         for link, title, text, at in entries:
@@ -232,8 +244,8 @@ def store(db, source, feeds, complete, now):
     db.executemany("""INSERT INTO articles VALUES(?,?,?,?,?,?)
                       ON CONFLICT(link) DO UPDATE SET topical = max(topical, excluded.topical)""",
                    [(link, source, title, text, min(at or now, now), topical)
-                    for link, (title, text, at, topical) in items.items()])
-    if complete:
+                    for link, (title, text, at, topical) in items.items() if not opinion(title, link, rule)])
+    if complete:  # opinion pieces are still part of the lists, so they count here
         # A sitemap lists everything the outlet published, so it alone decides how far back we can see.
         # 10th percentile, not the oldest: some feeds pin one very old item.
         whole = [entries for sitemap, entries in feeds if sitemap] or [entries for _, entries in feeds]
@@ -258,12 +270,23 @@ def ingest(db, sources):
                 continue
             now = int(time.time())
             db.execute("INSERT OR REPLACE INTO asked VALUES(?,?)", (s["id"], now))
-            store(db, s["id"], feeds, error is None, now)
+            store(db, s["id"], feeds, error is None, now, s.get("opinion") or "")
             if error:
                 print(f"  {s['name']}: {error}", file=sys.stderr)
+    forget_opinion(db, sources)  # collected before opinion pieces were left out, or before a rule was added
     # Sitemaps add thousands of rows a day that are useless once their stories have passed.
     db.execute("DELETE FROM articles WHERE topical = 0 AND at < ?", (time.time() - WINDOW - 24 * HOUR,))
     db.commit()
+
+
+def forget_opinion(db, sources):
+    """Delete stored opinion pieces. -> how many"""
+    rules = {s["id"]: s.get("opinion") or "" for s in sources}
+    gone = [(link,) for link, source, title in db.execute("SELECT link, source, title FROM articles")
+            if opinion(title, link, rules.get(source, ""))]
+    db.executemany("DELETE FROM articles WHERE link = ?", gone)
+    db.commit()
+    return len(gone)
 
 
 # ---------- stories ----------
@@ -762,6 +785,17 @@ def update_code():
         print("sources.csv was edited here, so it was kept. The new one is in sources.csv.new.")
 
 
+def load_sources(path):
+    """sources.csv -> the outlets that are on. A sources.csv from before the "opinion" column still loads."""
+    with open(path, encoding="utf-8") as f:
+        sources = [s for s in csv.DictReader(f) if not s["id"].startswith("#")]  # "#" turns an outlet off
+    if bad := [s["id"] for s in sources if s["lean"] not in LEANS]:
+        sys.exit(f"sources.csv: lean must be one of {', '.join(LEANS)}: {', '.join(bad)}")
+    for s in sources:
+        s["opinion"] = s.get("opinion") or ""
+    return sources
+
+
 def main():
     args = argparse.ArgumentParser(description="Which Korean outlets covered a story, and which side covered it less.")
     args.add_argument("--watch", type=float, nargs="?", const=10, metavar="MINUTES",
@@ -773,10 +807,7 @@ def main():
     if options.update:
         return update_code()
     minutes = options.watch
-    with open(ROOT / "sources.csv", encoding="utf-8") as f:
-        sources = [s for s in csv.DictReader(f) if not s["id"].startswith("#")]  # "#" turns an outlet off
-    if bad := [s["id"] for s in sources if s["lean"] not in LEANS]:
-        sys.exit(f"sources.csv: lean must be one of {', '.join(LEANS)}: {', '.join(bad)}")
+    sources = load_sources(ROOT / "sources.csv")
     out = ROOT / "data" / "index.html"
     shutil.copytree(ROOT / "fonts", out.parent / "fonts", dirs_exist_ok=True)
     if not (base := out.parent / "sources.base").exists():  # sources.csv as installed, so --update can tell edits

@@ -143,6 +143,41 @@ class Watching(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT text, at, topical FROM articles").fetchall(), [("본문", NOW - 30 * HOUR, 1)])
 
 
+class FactsOnly(unittest.TestCase):
+    def test_opinion_is_known_by_its_label_or_the_outlets_address(self):
+        o = sagak.opinion
+        for title in ("[사설] 탄핵 정국의 출구", "탄핵 정국의 출구 [사설]", "[윤정호의 앵커칼럼] 출구",
+                      "[국민만평-서민호 화백] 12월 22일", "[AD] 겨울 세일", "[기자의 눈] 거짓말 장관"):
+            self.assertTrue(o(title), title)
+        self.assertTrue(o("탄핵소추, 그 이후", "https://www.hani.co.kr/arti/opinion/column/1.html", r"/arti/(opinion|cartoon)/"))
+        self.assertTrue(o("[광화문에서/이상헌]중도층", "https://www.donga.com/news/Opinion/article/all/1", r"/news/Opinion/"))
+        for title, link in (("李대통령 지지율 29.3%", "https://www.chosun.com/politics/opinion-poll/2026/12/21/X"),
+                            ("[뉴스광장 헤드라인] 탄핵 정국", "https://news.kbs.co.kr/news/view.do?ncd=1"),
+                            ("[인터뷰] 조희대 대법원장", ""), ("사설 업체 직원 입건", ""), ("[르포] 한준호 사무소 앞", "")):
+            self.assertFalse(o(title, link), title)
+
+    def test_opinion_is_never_stored_and_old_opinion_is_removed(self):
+        db = sagak.open_db(":memory:")
+        self.addCleanup(db.close)
+        feeds = [(False, [item(1, "[칼럼] 탄핵의 정치학", NOW - 3 * HOUR), item(2, "탄핵 표결 연기", NOW - 2 * HOUR)]),
+                 (True, [item(3, "[사설] 탄핵 정국의 출구", NOW - 30 * HOUR),
+                         ("https://www.hani.co.kr/arti/opinion/column/4.html", "탄핵소추, 그 이후", "", NOW - HOUR)])]
+        sagak.store(db, "hani", feeds, True, NOW, r"/arti/opinion/")
+        self.assertEqual([t for (t,) in db.execute("SELECT title FROM articles")], ["탄핵 표결 연기"])
+        self.assertEqual(db.execute("SELECT since FROM watch").fetchone()[0], NOW - 30 * HOUR)  # every listed item counts
+        db.execute("INSERT INTO articles VALUES('https://e.kr/9','R1','[칼럼] 지난주 칼럼','',?,0)", (NOW,))
+        db.execute("INSERT INTO articles VALUES('https://www.hani.co.kr/arti/opinion/column/8.html','hani','제목','',?,0)", (NOW,))
+        self.assertEqual(sagak.forget_opinion(db, [{"id": "R1", "opinion": ""}, {"id": "hani", "opinion": r"/arti/opinion/"}]), 2)
+        self.assertEqual(db.execute("SELECT count(*) FROM articles").fetchone()[0], 1)
+
+    def test_sources_without_the_opinion_column_still_load(self):
+        import tempfile, pathlib
+        path = pathlib.Path(tempfile.mkdtemp()) / "sources.csv"
+        path.write_text("id,name,lean,basis,feeds\nhani,한겨레,진보,[1],https://a.kr/rss\n#off,끈 곳,보수,,https://b.kr\n", encoding="utf-8")
+        self.assertEqual([(s["id"], s["opinion"]) for s in sagak.load_sources(path)], [("hani", "")])
+        self.assertEqual({s["id"]: s["opinion"] for s in sagak.load_sources(sagak.ROOT / "sources.csv")}["donga"], r"/news/Opinion/")
+
+
 class Undercovered(unittest.TestCase):
     def day(self, left=6, right=8, rates=None, stories=150, seed=1, slant=()):
         """A simulated day. Outlets run stories by habit and story size; `slant` = {story: side that skips it}."""

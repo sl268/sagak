@@ -64,8 +64,9 @@ python3 sagak.py --update   # 최신 버전으로 바꾸고 멈춥니다
 ## 판단하는 방식
 
 - **이야기란:** 각 매체의 정치·사회 RSS 기사를, 제목(두 번 셈)과 피드 본문 앞 200자를 두 글자씩 쪼갠 TF-IDF로 묶습니다. 언어 모델은 쓰지 않습니다. 날씨, 부고, 운세, 인사, 일정 기사는 제목으로 걸러 냅니다(`sagak.py`의 `OFFTOPIC`).
+- **사실 기사만:** 사설, 칼럼, 기고, 만평 같은 의견 글과 광고는 모으지 않습니다. 제목 맨 앞이나 맨 뒤의 꼬리표([사설], [OOO 칼럼] 등, `OPINION`)로 가리고, 주소에 의견란이 드러나는 한겨레, 서울신문, 매일경제, 동아일보는 주소로도 가립니다(`sources.csv`의 `opinion` 칸). 이미 모은 의견 글은 다음 갱신 때 지웁니다. 그래서 어떤 이야기를 사설로만 다룬 매체는 그 이야기를 보도하지 않은 것으로 칩니다. 이 꼬리표 목록과 주소 규칙은 사각이 직접 정한 것입니다.
 - **한자 제목:** 제목의 한자는 한글로 바꿔 비교합니다. 읽는 소리로 바꾸고(李→이, 韓美→한미), 뜻이 정해진 한 글자는 낱말로도 씁니다(北→북·북한, 與→여·여당). 한국어 제목이 두 가지를 다 쓰기 때문입니다. 성 한 글자(曺, 李)는 최근 3일 기사 본문들이 한 이름을 분명히 가리키면 그 이름도 씁니다(曺→조희대). 기자 이름(바이라인)은 세지 않습니다. 이 한자 표와 이름 규칙(`WORDS`, `NAMED`)은 사각이 직접 정한 것이며, 발표된 방법이 아닙니다. 페이지의 제목은 원문 그대로입니다.
-- **누가 보도했나:** 대부분의 매체는 사이트 전체 기사를 담은 뉴스 사이트맵도 냅니다. 그 제목들을 이야기와 맞춰 보므로, 경제면이나 오피니언에 실린 기사도 보도로 칩니다.
+- **누가 보도했나:** 대부분의 매체는 사이트 전체 기사를 담은 뉴스 사이트맵도 냅니다. 그 제목들을 이야기와 맞춰 보므로, 경제면에 실린 기사도 보도로 칩니다.
 - **의석 그림:** 이야기마다 매체 한 곳을 네모 하나로 그린 의회 의석 모양 그림이 붙습니다. 왼쪽부터 진보, 중도진보, 중도, 중도보수, 보수 다섯 구역이고(기운 정도가 덜한 두 구역은 옅은 색), 매체마다 늘 같은 자리에 앉습니다. 채운 네모는 보도함, 빈 네모는 보도 안 함, 작은 네모는 비슷한 기사만 있음, 점은 아직 판단할 수 없음(첫 보도 뒤 6시간이 안 됐거나 그 매체를 지켜보지 못함)입니다. 한쪽이 덜 다뤘으면 그쪽 두 구역이 검게 칠해집니다. 이야기를 누르면 펼쳐지면서 그림이 커져 모든 매체 이름이 나오고, 매체별 제목이 나란히 보입니다.
 - **누가 보도하지 않았나:** 첫 보도부터 적어도 6시간 뒤까지 그 매체의 목록을 빈틈없이 보았고, 그 안에 같은 사건 기사가 없을 때만 빈 네모로 표시합니다. 관련 기사는 그 제목이 이 이야기의 제목 가운데 하나와 가까울 때만 '비슷한 기사'로 칩니다(`HEADLINE`). 그렇지 않으면 같은 주제의 다른 이야기이므로, 이 이야기는 보도하지 않은 것으로 봅니다.
 - **덜 다룬:** 다음 절을 보세요.
@@ -153,6 +154,7 @@ python3 sagak.py --update   # 최신 버전으로 바꾸고 멈춥니다
 - 조선일보, SBS, 세계일보, TV조선, MBN은 사이트 전체가 아니라 정치·사회 목록(MBN은 최신 기사 목록까지)으로만 판단합니다.
 - 일부러 뺀 매체: 시사IN, 미디어오늘, 민들레, 펜앤마이크. 모두 이야기 12개 중 1개도 다루지 않아 공식은 이들의 침묵에 거의 무게를 두지 않았지만, 페이지에서는 거의 모든 이야기에 빈 네모로 나와 진보 쪽이 빈약해 보이게 했습니다. `sources.csv`에 `#`을 붙여 남겨 두었습니다.
 - 한자 표에 없는 글자는 그대로 비교합니다. 성 한 글자가 누구인지는 최근 3일 기사로 배우므로, 같은 성의 두 사람이 함께 뉴스에 오르면 덜 다뤄진 사람의 한자 제목에도 더 많이 다뤄진 사람의 이름이 붙습니다. 2026년 12월 18일에는 김민석에 관한 제목 두 개의 '金'이 김혜경으로 읽혔습니다. 새 인물이 떠오르면 예전 이름이 3일 창에서 빠질 때까지 예전 인물로 읽을 수 있습니다.
+- 꼬리표도 없고 주소에도 드러나지 않는 칼럼은 걸러지지 않을 수 있습니다.
 - 넣지 못한 매체: MBC(robots.txt가 네이버·다음·구글 검색 로봇 말고는 모두 막습니다. MBC 기사를 싣는 구글 뉴스, 유튜브, 네이버 뉴스, 다음 뉴스도 피드 리더를 막습니다), 뉴스1과 쿠키뉴스(요청을 거부함), 민중의소리(서버의 암호화 방식이 너무 낡아 접속이 안 됨).
 
 ## 저작권
@@ -229,8 +231,9 @@ Gaps are fine if they are short. Most outlets list one to three days of articles
 ## How it decides
 
 - **What is a story:** articles from the outlets' politics and society RSS feeds are grouped by TF-IDF over two-character pieces of the headline (counted twice) and the first 200 characters of feed text. No language model. Weather, obituaries, horoscopes, personnel lists and schedules are dropped by headline (`OFFTOPIC` in `sagak.py`).
+- **Facts only:** opinion pieces (사설, 칼럼, 기고, 만평 and the like) and ads are not collected. They are known by a label at the very start or end of the headline ([사설], [OOO 칼럼] and so on, `OPINION`), and for 한겨레, 서울신문, 매일경제 and 동아일보, whose addresses mark opinion, also by the address (the `opinion` column of `sources.csv`). Opinion pieces already collected are deleted at the next update. So an outlet that covered a story only in an editorial counts as not having run it. The label list and the address rules are this project's own.
 - **Hanja headlines:** hanja are compared as Hangul. Each is read as its sound (李→이, 韓美→한미), and a single character with a fixed meaning also as the full word (北→북 and 북한, 與→여 and 여당), because Korean headlines write both. A surname written alone (曺, 李) also stands for the full name when the last 3 days of article texts clearly agree on one (曺→조희대). Reporters' bylines are not counted. The hanja tables and the name rule (`WORDS`, `NAMED`) are this project's own, not a published method. Headlines on the page stay as published.
-- **Who ran it:** most outlets also publish a news sitemap listing everything on their site. Those headlines are matched against the stories, so a story filed under economy or opinion still counts.
+- **Who ran it:** most outlets also publish a news sitemap listing everything on their site. Those headlines are matched against the stories, so a story filed under economy still counts.
 - **Seat chart:** each story is drawn as a chamber with one square per outlet in five blocks from left to right (진보, 중도진보, 중도, 중도보수, 보수; the two leaning blocks in lighter colours), and every outlet always in the same seat. Filled means it ran the story, hollow means it did not, a small square means it ran only something similar, and a dot means there is no telling yet: the story is under 6 hours old, or the outlet was not being watched. When one side covered a story less, both of its blocks sit in black. Click a story to open it: the chamber grows to show every outlet by name, and every headline is listed side by side.
 - **Who did not run it:** an outlet is marked hollow only if its lists were seen without a gap from the story's first report until at least 6 hours later, and nothing in them is about the same event. A related article only counts as "similar" if its headline is close to one of the story's own headlines (`HEADLINE`); otherwise it is a different story on the same topic, and the outlet counts as not having run this one.
 - **덜 다룬 (covered less):** see the next section.
@@ -318,6 +321,7 @@ If you disagree, edit the file and run again. A `#` at the start of a line leave
 - 조선일보, SBS, 세계일보, TV조선 and MBN are judged on their politics and society lists (plus MBN's latest headlines), not their whole sites.
 - Left out on purpose: 시사IN, 미디어오늘, 민들레 and 펜앤마이크. Each ran fewer than 1 in 12 of the stories, so the formula gave their silence almost no weight, but on the page they showed as hollow squares on nearly every story, which made the 진보 side look thin. Their lines are kept in `sources.csv` behind a `#`.
 - Hanja missing from the table are compared as they are. Who a surname stands for is learned from the last 3 days of articles, so when two people with the same surname are in the news at once, hanja headlines about the less-covered one get the other's name. On 2026-12-18, '金' in two headlines about 김민석 was read as 김혜경. When a new person comes up, the surname can be read as the earlier person until that name leaves the 3-day window.
+- A column with neither a label nor a marked address can slip through.
 - Not included: MBC (robots.txt blocks everything but the Naver, Daum and Google search crawlers; Google News, YouTube, Naver News and Daum News, which carry MBC stories, block feed readers too), 뉴스1 and 쿠키뉴스 (refuse the request), 민중의소리 (its server's encryption is too old to connect to).
 
 ## Copyright
