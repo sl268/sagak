@@ -378,15 +378,17 @@ def similar(v, index):
 
 
 # Card titles. Our own rule, not a published method: a real headline from the card, made of words every side used
-# and covering the words most shared across sides, the newest among near-equals. MARGIN: how close to the best
-# counts as near-equal. KEYS: how many of the most shared pieces stand for the story's key facts. ASK: what a
-# question or exclamation mark costs.
+# and covering the words most shared across sides; among near-equals each side's newest, then the plainest of those.
+# MARGIN: how close to the best counts as near-equal. KEYS: how many of the most shared pieces stand for the story's
+# key facts. ASK: what a question or exclamation mark costs. Checked by hand on 30 cards of 2026-12-18..23 (KEYS from
+# 12 to 36 changed almost nothing); with each side cut to the same number of outlets, the side the title comes from
+# moved only within chance (pages of 2026-12-19 and 12-23).
 MARGIN = 0.85
 KEYS = 12
 ASK = 0.1
-LABEL = r"\[[^\]]{1,25}\]|【[^】]{1,25}】|<[^>]{1,25}>|〈[^〉]{1,25}〉"
-LABEL_START = re.compile(rf"^\s*(?:{LABEL})\s*")
-LABEL_END = re.compile(rf"\s*(?:{LABEL}|\((?:종합\d*보?|\d보|상보|속보|단독|영상|사진|포토|전문|일문일답|[^)]{{0,12}}요일)\))\s*$")
+LABEL_START = re.compile(rf"^\s*(?:{TAG}|[■□◆◇▶▷●○▲△※★☆]+)\s*")  # labels as opinion() reads them, and bullets
+LABEL_END = re.compile(rf"\s*(?:{TAG}|\((?:종합\s*\d*\s*보?|전국종합|\d보|상보|속보|단독|영상|사진|포토|전문|일문일답|"
+                       rf"[^)]{{0,12}}요일)\))\s*$")
 QUOTED = re.compile(r'"([^"]*)"|“([^”]*)”|\'([^\']*)\'|‘([^’]*)’')
 
 
@@ -416,12 +418,15 @@ def usage(arts, names=None):
 
 def shared(use, lean_of, piece, skip=None):
     """How much the least willing side used a piece: per side the outlets' mean share, then the smallest side's.
-    Only sides with an outlet here count; `skip` leaves one outlet out (a headline shouldn't vouch for itself)."""
+    `skip` leaves one outlet out (a headline shouldn't vouch for itself). Only sides with two or more outlets here
+    vote: one outlet can't show how its side put it, and its own headline would pass its side's test by definition.
+    When no side has two, every side votes."""
     sides = defaultdict(list)
     for i, used in use.items():
-        if i != skip:
-            sides[lean_of[i]].append(used.get(piece, 0))
-    return min((sum(x) / len(x) for x in sides.values()), default=0)
+        sides[lean_of[i]].append((i, used.get(piece, 0)))
+    voting = [v for v in sides.values() if len(v) >= 2] or list(sides.values())
+    means = [[x for i, x in v if i != skip] for v in voting]
+    return min((sum(x) / len(x) for x in means if x), default=0)
 
 
 def pick_title(arts, lean_of, names=None, used=frozenset()):
@@ -444,9 +449,15 @@ def pick_title(arts, lean_of, names=None, used=frozenset()):
     best = max(x for _, x in scored)
     if best <= 0:
         return max(candidates, key=lambda a: a["at"])
-    # The newest of the near-best: a developing story moves on. Hanja abbreviations lose only exact ties.
-    return max(((a, x) for a, x in scored if x >= MARGIN * best),
-               key=lambda ax: (ax[0]["at"], not HANJA.search(ax[0]["title"]), ax[1]))[0]
+    # Each side's newest near-best headline (a developing story moves on; hanja abbreviations lose only exact ties),
+    # then the plainest of those: a side with more outlets gets no more tries at being the newest.
+    newest = {}
+    for a, x in scored:
+        key = (a["at"], not HANJA.search(a["title"]), x)
+        side = lean_of[a["source"]]
+        if x >= MARGIN * best and (side not in newest or key > newest[side][0]):
+            newest[side] = (key, a)
+    return max(newest.values(), key=lambda ka: (ka[0][2], ka[0]))[1]
 
 
 def copies_wire(a, earlier):
@@ -944,11 +955,19 @@ def update_code():
 def load_sources(path):
     """sources.csv -> the outlets that are on. A sources.csv from before the "opinion" column still loads."""
     with open(path, encoding="utf-8") as f:
-        sources = [s for s in csv.DictReader(f) if not s["id"].startswith("#")]  # "#" turns an outlet off
+        rows = csv.DictReader(f)
+        sources = [s for s in rows if not s["id"].startswith("#")]  # "#" turns an outlet off
     if bad := [s["id"] for s in sources if s["lean"] not in LEANS]:
         sys.exit(f"sources.csv: lean must be one of {', '.join(LEANS)}: {', '.join(bad)}")
+    if "opinion" not in (rows.fieldnames or []):
+        print("sources.csv has no opinion column, so opinion pages are known by their labels only. "
+              "The latest sources.csv (sources.csv.new after --update) has it.", file=sys.stderr)
     for s in sources:
         s["opinion"] = s.get("opinion") or ""
+        try:
+            re.compile(s["opinion"])
+        except re.error as error:
+            sys.exit(f"sources.csv: opinion for {s['id']} is not a valid regular expression: {error}")
     return sources
 
 

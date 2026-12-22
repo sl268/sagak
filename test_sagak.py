@@ -188,7 +188,13 @@ class FactsOnly(unittest.TestCase):
         import tempfile, pathlib
         path = pathlib.Path(tempfile.mkdtemp()) / "sources.csv"
         path.write_text("id,name,lean,basis,feeds\nhani,한겨레,진보,[1],https://a.kr/rss\n#off,끈 곳,보수,,https://b.kr\n", encoding="utf-8")
-        self.assertEqual([(s["id"], s["opinion"]) for s in sagak.load_sources(path)], [("hani", "")])
+        import io
+        with unittest.mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual([(s["id"], s["opinion"]) for s in sagak.load_sources(path)], [("hani", "")])
+        self.assertIn("opinion", err.getvalue())  # says why 한겨레 etc. opinion pages now get through
+        path.write_text("id,name,lean,basis,feeds,opinion\nhani,한겨레,진보,[1],https://a.kr/rss,/arti/(opinion\n", encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            sagak.load_sources(path)  # a broken rule stops at the start, not in the middle of an update
         self.assertEqual({s["id"]: s["opinion"] for s in sagak.load_sources(sagak.ROOT / "sources.csv")}["donga"], r"/news/Opinion/")
 
 
@@ -202,6 +208,10 @@ class Titles(unittest.TestCase):
         self.assertEqual(b("시(詩)와 사색"), "시(詩)와 사색")
         self.assertEqual(b("코스피 회복(0.5%)"), "코스피 회복(0.5%)")  # only known words in end parentheses
         self.assertEqual(b("[포토]"), "")
+        self.assertEqual(b("선반 붕괴…2명 고립(종합 2보)"), "선반 붕괴…2명 고립")
+        self.assertEqual(b("지역대학 소집 잇따라(전국종합)"), "지역대학 소집 잇따라")
+        self.assertEqual(b("■ 12월 23일 (수) 경제 캘린더"), "12월 23일 (수) 경제 캘린더")
+        self.assertEqual(b("[" + "가" * 28 + "] 제목"), "제목")  # as long as the labels opinion() reads
 
     def test_the_title_uses_words_every_side_used(self):
         plain = "김민석 총리, 대학생들에 만남 제안"
@@ -219,8 +229,23 @@ class Titles(unittest.TestCase):
 
     def test_the_newest_of_the_near_best_wins(self):
         early, late = "서울대 학생총회 개의…탄핵 규탄 결의 논의", "서울대 학생총회 탄핵 규탄 결의 가결"
-        rows = [(i, early, 1) for i in ("L1", "L2", "L3", "yna", "R1", "R2", "R3")] + [(i, late, 60) for i in ("L4", "yna", "R4")]
+        rows = [(i, early, 1) for i in ("L1", "L2", "yna", "R1", "R2", "R3")] + [(i, late, 60) for i in ("L3", "L4", "yna", "R4")]
         self.assertEqual(sagak.pick_title(arts(*rows), LEAN)["title"], late)
+
+    def test_a_side_with_more_outlets_gets_no_more_tries_at_being_newest(self):
+        plain, later = "서울대 학생총회 탄핵 규탄 결의안 가결", "서울대 학생총회 끝내 탄핵 규탄 결의안 가결"
+        rows = [(i, plain, 1) for i in ("L1", "L2", "L3", "L4", "yna", "R1")] + [(i, later, 30) for i in ("R2", "R3", "R4")]
+        self.assertEqual(sagak.pick_title(arts(*rows), LEAN)["title"], plain)  # only 보수 ran the newer wording
+
+    def test_a_side_with_one_outlet_does_not_choose_for_everyone(self):
+        plain, own = "김민석 총리, 대학생들에 만남 제안", "김민석, 대학생과 만남 추진"
+        rows = [(i, plain) for i in ("L1", "L2", "L3", "L4", "yna")] + [("R1", own, 99)]
+        self.assertEqual(sagak.pick_title(arts(*rows), LEAN)["title"], plain)
+        self.assertEqual(sagak.shared({"L1": {"총리": 1.0}, "L2": {"총리": 1.0}, "R1": {}}, LEAN, "총리"), 1.0)
+
+    def test_hanja_loses_only_an_exact_tie(self):
+        rows = [("L1", "權 의원 사퇴", 5), ("L2", "권 의원 사퇴", 1), ("R1", "권 의원 사퇴", 5), ("R2", "권 의원 사퇴", 1), ("yna", "권 의원 사퇴", 1)]
+        self.assertEqual(sagak.pick_title(arts(*rows), LEAN)["source"], "R1")
 
     def test_no_title_twice(self):
         rows = [(i, "서울대 학생총회 탄핵 규탄 가결") for i in ("L1", "yna", "R1")] + [(i, "서울대 학생총회 가결") for i in ("L2", "R2")]
@@ -246,6 +271,8 @@ class Titles(unittest.TestCase):
                          {"진보": ["경청하겠다"], "중도": ["낮춘"], "보수": ["선긋기"]})
         self.assertEqual(added["보수"][0][1], ["R1"])
         self.assertEqual(sagak.added_words(arts(*[r for r in rows if r[0] != "yna"]), LEAN)["중도"], [])
+        rows[2] = ("R1", "김민석 학생들 만나 소통…曺탄핵")
+        self.assertEqual(sagak.added_words(arts(*rows), LEAN)["보수"], [("曺탄핵", ["R1"])])  # shown as published
 
     def test_filler_words_and_outlet_names_are_not_added_words(self):
         rows = [("L1", "김민석 오늘 학생들 만나 소통…YTN 경청하겠다")]
@@ -258,6 +285,20 @@ class Titles(unittest.TestCase):
         self.assertEqual(sagak.added_words(arts(*rows), LEAN)["보수"], [("백기", ["R1", "R2"])])  # 1 of 8 others
         rows += [("L1", "김민석 백기")]
         self.assertEqual(sagak.added_words(arts(*rows), LEAN)["보수"], [])  # now 2 of 8 others: not rare
+
+    def test_a_merged_card_is_rebuilt_from_both(self):
+        watch = [(s["id"], NOW - 20 * HOUR, NOW) for s in SOURCES]
+        rows = arts(*[(i, "서울대 학생총회 탄핵 규탄 결의안 가결", n) for n, i in
+                      enumerate(("L3", "L1", "L2", "yna", "R1", "R2", "R3", "L3", "L2", "R4"))])
+        a = sagak.card(rows[:7], set(), LEAN, watch, NOW)                          # L3 first, yna only here
+        b = sagak.card(rows[1:3] + rows[4:], {"L4"}, LEAN, watch, NOW)  # R4 only here; L4 similar
+        out = sagak.join_same([a, b], lambda s: sagak.pick_title(s["articles"], LEAN),
+                              lambda arts, near: sagak.card(arts, near, LEAN, watch, NOW))
+        self.assertEqual(len(out), 1)
+        self.assertLess(a["start"], b["start"])
+        self.assertEqual(out[0]["start"], a["start"])
+        self.assertEqual({i: out[0]["status"][i] for i in ("yna", "R4", "L4")}, {"yna": "covered", "R4": "covered", "L4": "similar"})
+        self.assertEqual(len(out[0]["articles"]), 10)
 
     def test_cards_that_would_show_the_same_title_become_one(self):
         def story(links, title, near=()):
@@ -581,7 +622,7 @@ class Undercovered(unittest.TestCase):
 
     def test_page_escapes_feed_text(self):
         story, db = self.run_day()
-        story["lead"]["title"] = "<script>alert(1)</script>"
+        story["lead"]["title"] = "제목 <script>alert(1)</script> 끝"
         story["under"] = {"side": "진보", "ran": 0, "of": 4, "expected": 2.1, "chance": 0.04}
         page = sagak.render([story], SOURCES, db.execute("SELECT * FROM watch").fetchall(), 9, NOW)
         self.assertNotIn("<script>alert", page)
