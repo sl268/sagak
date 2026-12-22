@@ -2,7 +2,7 @@
 
 **한국어** · [English](#english)
 
-한국 정치·사회 뉴스를 이야기별로 묶어, 매체 25곳 가운데 어디가 보도했는지 보여 주고, 한쪽 진영 매체들이 평소 습관보다 덜 다룬 이야기를 표시합니다("진보/보수 매체가 덜 다룬").
+한국 정치·사회 뉴스를 이야기별로 묶어, 매체 26곳 가운데 어디가 보도했는지 보여 주고, 한쪽 진영 매체들이 평소 습관보다 덜 다룬 이야기를 표시합니다("진보/보수 매체가 덜 다룬").
 
 ## 설치: 한 줄
 
@@ -51,7 +51,7 @@ python3 sagak.py --update   # 최신 버전으로 바꾸고 멈춥니다
 
 실시간에 얼마나 가까운지:
 
-- **누가 보도했나:** 대부분의 매체는 기사를 몇 분 안에 목록에 올리므로, `--watch`로 돌리면 페이지는 10분쯤 늦습니다. 이야기는 매체 7곳이 보도하면 나타납니다(`sagak.py`의 `SHOWN`). 6시간이 지나면 '덜 다룬' 표시가 붙었거나 매체 절반 넘게 보도한 이야기만 남습니다. 이때 진보·중도·보수 세 쪽은 매체 수와 상관없이 같은 무게로 셉니다(`MAIN`). 그냥 세면 공정하지 않습니다. 보수 매체가 모두 건너뛴 이야기는 25곳 중 많아야 14곳, 진보 매체가 모두 건너뛴 이야기는 18곳까지 갈 수 있기 때문입니다.
+- **누가 보도했나:** 대부분의 매체는 기사를 몇 분 안에 목록에 올리므로, `--watch`로 돌리면 페이지는 10분쯤 늦습니다. 이야기는 매체 7곳이 보도하면 나타납니다(`sagak.py`의 `SHOWN`). 6시간이 지나면 '덜 다룬' 표시가 붙었거나 매체 절반 넘게 보도한 이야기만 남습니다. 이때 진보·중도·보수 세 쪽은 매체 수와 상관없이 같은 무게로 셉니다(`MAIN`). 그냥 세면 공정하지 않습니다. 보수 매체가 모두 건너뛴 이야기는 26곳 중 많아야 15곳, 진보 매체가 모두 건너뛴 이야기는 18곳까지 갈 수 있기 때문입니다.
 - **'덜 다룬' 표시:** 첫 보도 뒤 6시간이 지나야 붙습니다. 아직 쓰지 않은 매체가 쓰는 중일 수도 있으니, 그때까지는 판단 없이 '방금 나온 이야기'에 둡니다.
 - **방문 횟수:** 가장 빠른 설정은 `--watch 5`입니다. 한 번 갱신할 때 요청 60번, 5MB쯤을 받습니다. robots.txt가 더 긴 간격을 요구하는 사이트는 그에 따릅니다. 데일리안은 한 시간에 한 번만 방문합니다.
 
@@ -64,18 +64,19 @@ python3 sagak.py --update   # 최신 버전으로 바꾸고 멈춥니다
 ## 판단하는 방식
 
 - **이야기란:** 각 매체의 정치·사회 RSS 기사를, 제목(두 번 셈)과 피드 본문 앞 200자를 두 글자씩 쪼갠 TF-IDF로 묶습니다. 언어 모델은 쓰지 않습니다. 날씨, 부고, 운세, 인사, 일정 기사는 제목으로 걸러 냅니다(`sagak.py`의 `OFFTOPIC`).
+- **한자 제목:** 제목의 한자는 한글로 바꿔 비교합니다. 읽는 소리로 바꾸고(李→이, 韓美→한미), 뜻이 정해진 한 글자는 낱말로도 씁니다(北→북·북한, 與→여·여당). 한국어 제목이 두 가지를 다 쓰기 때문입니다. 성 한 글자(曺, 李)는 그 주 기사 본문들이 한 이름을 분명히 가리키면 그 이름도 씁니다(曺→조희대). 이 한자 표와 이름 규칙(`WORDS`, `NAMED`)은 사각이 직접 정한 것이며, 발표된 방법이 아닙니다. 페이지의 제목은 원문 그대로입니다.
 - **누가 보도했나:** 대부분의 매체는 사이트 전체 기사를 담은 뉴스 사이트맵도 냅니다. 그 제목들을 이야기와 맞춰 보므로, 경제면이나 오피니언에 실린 기사도 보도로 칩니다.
 - **의석 그림:** 이야기마다 매체 한 곳을 네모 하나로 그린 의회 의석 모양 그림이 붙습니다. 왼쪽부터 진보, 중도진보, 중도, 중도보수, 보수 다섯 구역이고(기운 정도가 덜한 두 구역은 옅은 색), 매체마다 늘 같은 자리에 앉습니다. 채운 네모는 보도함, 빈 네모는 보도 안 함, 작은 네모는 비슷한 기사만 있음, 점은 아직 판단할 수 없음(첫 보도 뒤 6시간이 안 됐거나 그 매체를 지켜보지 못함)입니다. 한쪽이 덜 다뤘으면 그쪽 두 구역이 검게 칠해집니다. 이야기를 누르면 펼쳐지면서 그림이 커져 모든 매체 이름이 나오고, 매체별 제목이 나란히 보입니다.
 - **누가 보도하지 않았나:** 첫 보도부터 적어도 6시간 뒤까지 그 매체의 목록을 빈틈없이 보았고, 그 안에 같은 사건 기사가 없을 때만 빈 네모로 표시합니다. 관련 기사는 그 제목이 이 이야기의 제목 가운데 하나와 가까울 때만 '비슷한 기사'로 칩니다(`HEADLINE`). 그렇지 않으면 같은 주제의 다른 이야기이므로, 이 이야기는 보도하지 않은 것으로 봅니다.
 - **덜 다룬:** 다음 절을 보세요.
-- **순서:** 맨 위는 '주요 뉴스'입니다. 매체 25곳 중 22곳쯤 이상이 다룬 이야기이고, 여기서도 세 쪽을 같은 무게로 셉니다(`TOP`, 87%. 보수 매체 3곳이 빠진 것보다 진보 매체 3곳이 빠진 것이 더 크게 깎입니다). 그다음은 '덜 다룬' 이야기, 방금 나온 이야기, 그리고 나머지를 가장 한쪽으로 치우친 것부터 치우침(아래) 순으로 놓습니다. '덜 다룬' 이야기는 매체 절반 넘게 다루지 않았어도 보여 줍니다. 한쪽이 건너뛴 이야기는 애초에 그쪽 매체만큼 수가 빠지기 때문입니다. 2026년 12월 18일 데이터에서 '덜 다룬' 이야기는 모두 11곳 이하가 다룬 것이었습니다.
+- **순서:** 맨 위는 '주요 뉴스'입니다. 매체 26곳 중 23곳쯤 이상이 다룬 이야기이고, 여기서도 세 쪽을 같은 무게로 셉니다(`TOP`, 87%. 보수 매체 3곳이 빠진 것보다 진보 매체 3곳이 빠진 것이 더 크게 깎입니다). 그다음은 '덜 다룬' 이야기, 방금 나온 이야기, 그리고 나머지를 가장 한쪽으로 치우친 것부터 치우침(아래) 순으로 놓습니다. '덜 다룬' 이야기는 매체 절반 넘게 다루지 않았어도 보여 줍니다. 한쪽이 건너뛴 이야기는 애초에 그쪽 매체만큼 수가 빠지기 때문입니다. 2026년 12월 18일 데이터에서 '덜 다룬' 이야기는 모두 11곳 이하가 다룬 것이었습니다.
 - **통신사 제목과 거의 같음:** 앞서 연합뉴스나 뉴시스가 낸 제목과 거의 같다는 뜻입니다. 통신 기사를 받아썼다는 힌트일 뿐 증거는 아닙니다.
 
 `sagak.py` 맨 위의 기준값들은 하루 치 뉴스(2026년 12월 16일)로 맞췄습니다.
 
 ## '덜 다룬' 공식
 
-머릿수만 세면 공정하지 않습니다. 진보 매체는 7곳, 보수 매체는 11곳이고, 대부분의 이야기를 건너뛰는 작은 언론사도 있습니다. 2026년 12월 17일에 진보 매체들이 다룬 이야기는 모두 합쳐 보수 매체들의 3분의 2쯤이었습니다. 그래서 묻는 것은 이것입니다: *성향이 아무 영향이 없다면, 이만큼 한쪽으로 쏠린 갈림이 나올 확률은 얼마나 작은가?*
+머릿수만 세면 공정하지 않습니다. 진보 매체는 8곳, 보수 매체는 11곳이고, 대부분의 이야기를 건너뛰는 작은 언론사도 있습니다. 2026년 12월 17일에 진보 매체들이 다룬 이야기는 모두 합쳐 보수 매체들의 3분의 2쯤이었습니다. 그래서 묻는 것은 이것입니다: *성향이 아무 영향이 없다면, 이만큼 한쪽으로 쏠린 갈림이 나올 확률은 얼마나 작은가?*
 
 1. 매체 *i*마다 이야기를 얼마나 쉽게 다루는지 나타내는 값 *wᵢ*(보도 세기)가 있습니다. 세기는 각 매체가 실제로 다룬 만큼의 이야기를 다룰 것으로 기대되도록 맞춥니다.
 2. 두 쪽 매체 가운데 *n*곳이 이야기를 다뤘다고 합시다. 습관과 이야기 크기만 중요하다면, 그중 정확히 *k*곳이 X쪽일 확률은 다음과 같습니다.
@@ -119,7 +120,7 @@ python3 sagak.py --update   # 최신 버전으로 바꾸고 멈춥니다
 | | 매체 | 근거 |
 |---|---|---|
 | 진보 | 한겨레, 경향신문, 오마이뉴스, 프레시안 | [1] [5], 위키백과 |
-| 중도진보 | 노컷뉴스, JTBC, KBS | [1] [2] [4] |
+| 중도진보 | 노컷뉴스, JTBC, KBS, YTN | [1] [2] [4] |
 | 중도 | 연합뉴스, 뉴시스, 한국일보, 서울신문, 국민일보, SBS, MBN | [6] [7], 위키백과 |
 | 중도보수 | 중앙일보, 세계일보, 매일경제, 한국경제 | [1] [5], 위키백과 |
 | 보수 | 조선일보, 동아일보, 문화일보, TV조선, 채널A, 뉴데일리, 데일리안 | [1] [2] [3] [5], 위키백과 |
@@ -139,7 +140,8 @@ python3 sagak.py --update   # 최신 버전으로 바꾸고 멈춥니다
 - **근거를 못 찾음:** 연합뉴스, 뉴시스.
 - **근거끼리 다름:** KBS([1]과 [4]는 진보 쪽에 두지만 [2]는 정권에 따라 움직인다고 봐서 중도진보로 두었습니다. 정권이 바뀌면 분류도 바꿔야 할 수 있습니다), MBN과 SBS([4]는 둘 다 보수 쪽에 둡니다).
 - **위키백과뿐:** 서울신문, 국민일보, 세계일보, 매일경제, 한국경제, 뉴데일리, 데일리안.
-- **얼마나 기울었나:** 근거 자료들은 대개 두 진영을 가를 뿐, 매체가 얼마나 기울었는지는 말하지 않습니다. JTBC와 KBS를 중도진보로 둔 것은 [2]가 JTBC를 "더 진보적이거나 덜 보수적"이라 하고, KBS는 정권에 따라 움직인다고 보기 때문입니다. 중앙일보와 매일경제는 영문 위키백과("moderate conservatism", "moderate")를 따랐습니다. 노컷뉴스와 한국경제는 판단입니다. 국문 위키백과는 세계일보를 중도로, 영문 위키백과는 경향신문을 "centre to centre-left"로 적고 있어, 둘 다 한 단계 옮겨 갈 수 있습니다.
+- **근거가 오래됨:** YTN. [1]만 진보 쪽에 두는데, [1]은 2022년 자료입니다. YTN은 2024년 민영화되어 유진그룹이 최대주주가 되었고, 2025년 11월 28일 1심 법원은 그 인수 승인을 취소했습니다(위키백과). 소유가 바뀌면서 성향도 달라졌을 수 있습니다.
+- **얼마나 기울었나:** 근거 자료들은 대개 두 진영을 가를 뿐, 매체가 얼마나 기울었는지는 말하지 않습니다. JTBC와 KBS를 중도진보로 둔 것은 [2]가 JTBC를 "더 진보적이거나 덜 보수적"이라 하고, KBS는 정권에 따라 움직인다고 보기 때문입니다. 중앙일보와 매일경제는 영문 위키백과("moderate conservatism", "moderate")를 따랐습니다. 노컷뉴스, 한국경제, YTN은 판단입니다. 국문 위키백과는 세계일보를 중도로, 영문 위키백과는 경향신문을 "centre to centre-left"로 적고 있어, 둘 다 한 단계 옮겨 갈 수 있습니다.
 
 동의하지 않으면 파일을 고치고 다시 실행하세요. 줄 맨 앞에 `#`을 붙이면 그 매체를 뺍니다.
 
@@ -150,7 +152,8 @@ python3 sagak.py --update   # 최신 버전으로 바꾸고 멈춥니다
 - 같은 사건과 같은 주제를 가르는 일은 거칩니다. 관련 기사 105건을 손으로 확인했을 때, '보도 안 함'으로 친 경우의 14건 중 1건꼴은 실제로는 다른 제목으로 그 사건을 다뤘고, '비슷한 기사'로 남은 것의 절반쯤은 다른 이야기였습니다.
 - 조선일보, SBS, 세계일보, TV조선, MBN은 사이트 전체가 아니라 정치·사회 목록(MBN은 최신 기사 목록까지)으로만 판단합니다.
 - 일부러 뺀 매체: 시사IN, 미디어오늘, 민들레, 펜앤마이크. 모두 이야기 12개 중 1개도 다루지 않아 공식은 이들의 침묵에 거의 무게를 두지 않았지만, 페이지에서는 거의 모든 이야기에 빈 네모로 나와 진보 쪽이 빈약해 보이게 했습니다. `sources.csv`에 `#`을 붙여 남겨 두었습니다.
-- 넣지 못한 매체: MBC(robots.txt가 막음), YTN(쓸 만한 목록을 못 찾음), 뉴스1과 쿠키뉴스(요청을 거부함), 민중의소리(서버의 암호화 방식이 너무 낡아 접속이 안 됨).
+- 한자 표에 없는 글자는 그대로 비교합니다. 성 한 글자가 누구인지는 그 주 기사로 배우므로, 새 인물이 갑자기 떠오른 날에는 못 배우거나 하루쯤 예전 인물로 읽을 수 있습니다.
+- 넣지 못한 매체: MBC(robots.txt가 네이버·다음·구글 검색 로봇 말고는 모두 막습니다. MBC 기사를 싣는 구글 뉴스, 유튜브, 네이버 뉴스, 다음 뉴스도 피드 리더를 막습니다), 뉴스1과 쿠키뉴스(요청을 거부함), 민중의소리(서버의 암호화 방식이 너무 낡아 접속이 안 됨).
 
 ## 저작권
 
@@ -164,7 +167,7 @@ python3 sagak.py --update   # 최신 버전으로 바꾸고 멈춥니다
 
 [한국어](#사각-sagak) · **English**
 
-Groups Korean political and social news into stories, shows which of 25 outlets ran each one, and flags the stories one side of the press covered less than its habits predict ("진보/보수 매체가 덜 다룬").
+Groups Korean political and social news into stories, shows which of 26 outlets ran each one, and flags the stories one side of the press covered less than its habits predict ("진보/보수 매체가 덜 다룬").
 
 ## Install: one line
 
@@ -213,7 +216,7 @@ Leave the page open and it keeps itself up to date. It reloads when you are not 
 
 How live it is:
 
-- **Who ran a story:** most outlets list an article within minutes, so with `--watch` the page runs about ten minutes behind. A story appears once seven outlets have run it (`SHOWN` in `sagak.py`). After 6 hours it stays only if it is flagged, or if more than half the outlets ran it, with the three sides weighing the same however many outlets each has (`MAIN`). A raw count would not be fair: a story every 보수 outlet skipped could reach at most 14 of 25, one every 진보 outlet skipped 18.
+- **Who ran a story:** most outlets list an article within minutes, so with `--watch` the page runs about ten minutes behind. A story appears once seven outlets have run it (`SHOWN` in `sagak.py`). After 6 hours it stays only if it is flagged, or if more than half the outlets ran it, with the three sides weighing the same however many outlets each has (`MAIN`). A raw count would not be fair: a story every 보수 outlet skipped could reach at most 15 of 26, one every 진보 outlet skipped 18.
 - **덜 다룬 flags:** never sooner than 6 hours after the first report. An outlet that has not written yet may still be writing, so until then a story sits under "방금 나온 이야기" with no verdict.
 - **Visits:** `--watch 5` is the fastest setting. Each update is about 60 requests and 5 MB. If a site's robots.txt asks for a longer pause it gets one: 데일리안 is visited once an hour.
 
@@ -226,18 +229,19 @@ Gaps are fine if they are short. Most outlets list one to three days of articles
 ## How it decides
 
 - **What is a story:** articles from the outlets' politics and society RSS feeds are grouped by TF-IDF over two-character pieces of the headline (counted twice) and the first 200 characters of feed text. No language model. Weather, obituaries, horoscopes, personnel lists and schedules are dropped by headline (`OFFTOPIC` in `sagak.py`).
+- **Hanja headlines:** hanja are compared as Hangul. Each is read as its sound (李→이, 韓美→한미), and a single character with a fixed meaning also as the full word (北→북 and 북한, 與→여 and 여당), because Korean headlines write both. A surname written alone (曺, 李) also stands for the full name when that week's article texts clearly agree on one (曺→조희대). The hanja tables and the name rule (`WORDS`, `NAMED`) are this project's own, not a published method. Headlines on the page stay as published.
 - **Who ran it:** most outlets also publish a news sitemap listing everything on their site. Those headlines are matched against the stories, so a story filed under economy or opinion still counts.
 - **Seat chart:** each story is drawn as a chamber with one square per outlet in five blocks from left to right (진보, 중도진보, 중도, 중도보수, 보수; the two leaning blocks in lighter colours), and every outlet always in the same seat. Filled means it ran the story, hollow means it did not, a small square means it ran only something similar, and a dot means there is no telling yet: the story is under 6 hours old, or the outlet was not being watched. When one side covered a story less, both of its blocks sit in black. Click a story to open it: the chamber grows to show every outlet by name, and every headline is listed side by side.
 - **Who did not run it:** an outlet is marked hollow only if its lists were seen without a gap from the story's first report until at least 6 hours later, and nothing in them is about the same event. A related article only counts as "similar" if its headline is close to one of the story's own headlines (`HEADLINE`); otherwise it is a different story on the same topic, and the outlet counts as not having run this one.
 - **덜 다룬 (covered less):** see the next section.
-- **Order:** 주요 뉴스 first: stories about 22 of the 25 outlets ran, the sides again weighing the same (`TOP`, 87%; three missing 보수 outlets cost less than three missing 진보 ones). Then the flagged stories, the newest, and everything else by 치우침 (below), most one-sided first. Flagged stories are shown even when fewer than half the outlets ran them: a story one side skipped is missing those outlets by definition, and in the 2026-12-18 data no flagged story had more than 11.
+- **Order:** 주요 뉴스 first: stories about 23 of the 26 outlets ran, the sides again weighing the same (`TOP`, 87%; three missing 보수 outlets cost less than three missing 진보 ones). Then the flagged stories, the newest, and everything else by 치우침 (below), most one-sided first. Flagged stories are shown even when fewer than half the outlets ran them: a story one side skipped is missing those outlets by definition, and in the 2026-12-18 data no flagged story had more than 11.
 - **통신사 제목과 거의 같음:** the headline nearly matches one 연합뉴스 or 뉴시스 ran earlier. A hint that it is wire copy, not proof.
 
 The thresholds at the top of `sagak.py` were tuned on a single day of news (2026-12-16).
 
 ## The "덜 다룬" formula
 
-Counting heads is not fair here. There are 7 진보 outlets and 11 보수 ones, and some are small newsrooms that skip most stories: on 2026-12-17 the 진보 outlets together ran about two thirds as many of these stories as the 보수 ones. So the question is: *if lean made no difference, how unlikely is a split this lopsided?*
+Counting heads is not fair here. There are 8 진보 outlets and 11 보수 ones, and some are small newsrooms that skip most stories: on 2026-12-17 the 진보 outlets together ran about two thirds as many of these stories as the 보수 ones. So the question is: *if lean made no difference, how unlikely is a split this lopsided?*
 
 1. Each outlet *i* has a strength *wᵢ*, how readily it runs a story. Strengths are fitted so that every outlet is expected to run exactly as many stories as it really did.
 2. Suppose *n* outlets from the two sides ran the story. If only habit and the size of the story mattered, the chance that exactly *k* of them were on side X is
@@ -281,7 +285,7 @@ The labels in `sources.csv` are judgements, not measurements, and they decide wh
 | | Outlets | Basis |
 |---|---|---|
 | 진보 | 한겨레, 경향신문, 오마이뉴스, 프레시안 | [1] [5], Wikipedia |
-| 중도진보 | 노컷뉴스, JTBC, KBS | [1] [2] [4] |
+| 중도진보 | 노컷뉴스, JTBC, KBS, YTN | [1] [2] [4] |
 | 중도 | 연합뉴스, 뉴시스, 한국일보, 서울신문, 국민일보, SBS, MBN | [6] [7], Wikipedia |
 | 중도보수 | 중앙일보, 세계일보, 매일경제, 한국경제 | [1] [5], Wikipedia |
 | 보수 | 조선일보, 동아일보, 문화일보, TV조선, 채널A, 뉴데일리, 데일리안 | [1] [2] [3] [5], Wikipedia |
@@ -301,7 +305,8 @@ Weakest labels:
 - **No source found:** 연합뉴스, 뉴시스.
 - **Sources disagree:** KBS (labelled 중도진보: [1] and [4] put it on the progressive side, but [2] finds it shifts with the government, so the label may need to change when the government does) and MBN and SBS ([4] puts both on the conservative side).
 - **Wikipedia only:** 서울신문, 국민일보, 세계일보, 매일경제, 한국경제, 뉴데일리, 데일리안.
-- **Leaning or not:** the sources mostly separate the two camps, not how far each outlet sits. JTBC and KBS are 중도진보 because [2] calls JTBC "more progressive or less conservative" and finds KBS shifts with the government. 중앙일보 and 매일경제 follow English Wikipedia ("moderate conservatism", "moderate"). 노컷뉴스 and 한국경제 are judgement calls. Korean Wikipedia lists 세계일보 as 중도 and English Wikipedia calls 경향신문 "centre to centre-left", so either could move one step.
+- **Dated source:** YTN. Only [1] places it (on the progressive side), with data from 2022. YTN was privatized in 2024 with the Eugene Group as main shareholder, and on 2025-11-28 a first-instance court cancelled the approval of that takeover (Wikipedia). Its lean may have changed with its owner.
+- **Leaning or not:** the sources mostly separate the two camps, not how far each outlet sits. JTBC and KBS are 중도진보 because [2] calls JTBC "more progressive or less conservative" and finds KBS shifts with the government. 중앙일보 and 매일경제 follow English Wikipedia ("moderate conservatism", "moderate"). 노컷뉴스, 한국경제 and YTN are judgement calls. Korean Wikipedia lists 세계일보 as 중도 and English Wikipedia calls 경향신문 "centre to centre-left", so either could move one step.
 
 If you disagree, edit the file and run again. A `#` at the start of a line leaves that outlet out.
 
@@ -312,7 +317,8 @@ If you disagree, edit the file and run again. A `#` at the start of a line leave
 - Telling the same event from the same topic is rough. In a hand check of 105 related articles, about 1 in 14 of those counted as "did not run it" had in fact covered the event under a different headline, and about half of those still shown as "similar" were a different story.
 - 조선일보, SBS, 세계일보, TV조선 and MBN are judged on their politics and society lists (plus MBN's latest headlines), not their whole sites.
 - Left out on purpose: 시사IN, 미디어오늘, 민들레 and 펜앤마이크. Each ran fewer than 1 in 12 of the stories, so the formula gave their silence almost no weight, but on the page they showed as hollow squares on nearly every story, which made the 진보 side look thin. Their lines are kept in `sources.csv` behind a `#`.
-- Not included: MBC (robots.txt disallows it), YTN (no usable list found), 뉴스1 and 쿠키뉴스 (refuse the request), 민중의소리 (its server's encryption is too old to connect to).
+- Hanja missing from the table are compared as they are. Who a surname stands for is learned from that week's articles, so on a day a new person suddenly dominates it may learn nothing, or read the surname as last week's person for a day.
+- Not included: MBC (robots.txt blocks everything but the Naver, Daum and Google search crawlers; Google News, YouTube, Naver News and Daum News, which carry MBC stories, block feed readers too), 뉴스1 and 쿠키뉴스 (refuse the request), 민중의소리 (its server's encryption is too old to connect to).
 
 ## Copyright
 

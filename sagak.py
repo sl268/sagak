@@ -62,7 +62,7 @@ NAMED = (3, 0.5, 2)
 GRACE = 6 * HOUR  # how long an outlet gets to pick a story up before silence counts
 SHOWN = 7  # outlets that must have run a story before it appears at all, new or flagged
 MAIN = 0.5  # after GRACE, an unflagged story stays only if more than this share ran it, each side weighing the same
-TOP = 0.87  # 주요 뉴스: about 22 of 25. A story 22 ran makes it unless all three missing are 진보, or all three 중도
+TOP = 0.87  # 주요 뉴스: about 23 of 26. A story 23 ran makes it unless the three missing include 중도 but not 보수
 FLUKES = 0.006  # share of stories each side may be flagged on by luck alone (about 1 in 170); higher flags more
 SLANT = 0.8  # how far real stories stray from habit (log-odds); fitted on 2026-12-18, where 0.5 to 1 fit about as well
 

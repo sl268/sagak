@@ -291,7 +291,7 @@ class Undercovered(unittest.TestCase):
         self.assertFalse(sagak.copies_wire(a, [{"source": "R2", "title": STORY}]))
 
     def test_every_outlet_gets_its_own_seat_inside_its_block(self):
-        for sizes in ([4, 1, 4], [9, 8, 12], [20, 20, 20], [4, 3, 7, 4, 7]):
+        for sizes in ([4, 1, 4], [9, 8, 12], [20, 20, 20], [4, 3, 7, 4, 7], [4, 4, 7, 4, 7]):
             blocks = sagak.seats(sizes)
             self.assertEqual([len(places) for places, _, _ in blocks], sizes)
             spots = [(r * math.cos(a), r * math.sin(a)) for places, _, _ in blocks for a, r in places]
