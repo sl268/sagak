@@ -195,6 +195,9 @@ class FactsOnly(unittest.TestCase):
         path.write_text("id,name,lean,basis,feeds,opinion\nhani,한겨레,진보,[1],https://a.kr/rss,/arti/(opinion\n", encoding="utf-8")
         with self.assertRaises(SystemExit):
             sagak.load_sources(path)  # a broken rule stops at the start, not in the middle of an update
+        path.write_text("", encoding="utf-8")
+        with unittest.mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(sagak.load_sources(path), [])
         self.assertEqual({s["id"]: s["opinion"] for s in sagak.load_sources(sagak.ROOT / "sources.csv")}["donga"], r"/news/Opinion/")
 
 

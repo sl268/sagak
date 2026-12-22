@@ -378,11 +378,11 @@ def similar(v, index):
 
 
 # Card titles. Our own rule, not a published method: a real headline from the card, made of words every side used
-# and covering the words most shared across sides; among near-equals each side's newest, then the plainest of those.
-# MARGIN: how close to the best counts as near-equal. KEYS: how many of the most shared pieces stand for the story's
-# key facts. ASK: what a question or exclamation mark costs. Checked by hand on 30 cards of 2026-12-18..23 (KEYS from
-# 12 to 36 changed almost nothing); with each side cut to the same number of outlets, the side the title comes from
-# moved only within chance (pages of 2026-12-19 and 12-23).
+# and covering the words most shared across sides; among near-equals each side's newest, then the highest-scoring of
+# those. MARGIN: how close to the best counts as near-equal. KEYS: how many of the most shared pieces stand for the
+# story's key facts. ASK: what a question or exclamation mark costs. Checked by hand on 30 cards of 2026-12-18..23
+# (KEYS 24 or 36 would change about 1 title in 10); with each side cut to the same number of outlets, the side the
+# title comes from moved only within chance (pages of 2026-12-19 and 12-23).
 MARGIN = 0.85
 KEYS = 12
 ASK = 0.1
@@ -450,7 +450,7 @@ def pick_title(arts, lean_of, names=None, used=frozenset()):
     if best <= 0:
         return max(candidates, key=lambda a: a["at"])
     # Each side's newest near-best headline (a developing story moves on; hanja abbreviations lose only exact ties),
-    # then the plainest of those: a side with more outlets gets no more tries at being the newest.
+    # then the highest-scoring of those: a side with more outlets gets no more tries at being the newest.
     newest = {}
     for a, x in scored:
         key = (a["at"], not HANJA.search(a["title"]), x)
@@ -957,9 +957,10 @@ def load_sources(path):
     with open(path, encoding="utf-8") as f:
         rows = csv.DictReader(f)
         sources = [s for s in rows if not s["id"].startswith("#")]  # "#" turns an outlet off
+        columns = rows.fieldnames or []
     if bad := [s["id"] for s in sources if s["lean"] not in LEANS]:
         sys.exit(f"sources.csv: lean must be one of {', '.join(LEANS)}: {', '.join(bad)}")
-    if "opinion" not in (rows.fieldnames or []):
+    if "opinion" not in columns:
         print("sources.csv has no opinion column, so opinion pages are known by their labels only. "
               "The latest sources.csv (sources.csv.new after --update) has it.", file=sys.stderr)
     for s in sources:
