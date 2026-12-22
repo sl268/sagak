@@ -373,6 +373,78 @@ def similar(v, index):
     return score
 
 
+# Card titles. Our own rule, not a published method: a real headline from the card, made of words every side used
+# and covering the words most shared across sides, the newest among near-equals. MARGIN: how close to the best
+# counts as near-equal. KEYS: how many of the most shared pieces stand for the story's key facts. ASK: what a
+# question or exclamation mark costs.
+MARGIN = 0.85
+KEYS = 12
+ASK = 0.1
+LABEL = r"\[[^\]]{1,25}\]|【[^】]{1,25}】|<[^>]{1,25}>|〈[^〉]{1,25}〉"
+LABEL_START = re.compile(rf"^\s*(?:{LABEL})\s*")
+LABEL_END = re.compile(rf"\s*(?:{LABEL}|\((?:종합\d*보?|\d보|상보|속보|단독|영상|사진|포토|전문|일문일답|[^)]{{0,12}}요일)\))\s*$")
+QUOTED = re.compile(r'"([^"]*)"|“([^”]*)”|\'([^\']*)\'|‘([^’]*)’')
+
+
+def bare(title):
+    """The headline without labels at either end ([속보], (종합2보), [쇼츠] …); the middle is left as published."""
+    while True:
+        shorter = LABEL_END.sub("", LABEL_START.sub("", title))
+        if shorter == title:
+            return title.strip()
+        title = shorter
+
+
+def pieces(title, names=None):
+    """Two-character pieces of a headline as it is compared; pieces inside quotation marks are marked with a \"."""
+    s = hangul(bare(title), names)
+    quoted = {'"' + g for m in QUOTED.finditer(s) for g in grams(next(x for x in m.groups() if x is not None))}
+    return quoted | set(grams(QUOTED.sub(" ", s)))
+
+
+def usage(arts, names=None):
+    """-> {outlet: {piece: share of the outlet's headlines here that have it}}: an outlet with many headlines counts once"""
+    heads = defaultdict(list)
+    for a in arts:
+        heads[a["source"]].append(pieces(a["title"], names))
+    return {i: {p: n / len(ps) for p, n in Counter(p for s in ps for p in s).items()} for i, ps in heads.items()}
+
+
+def shared(use, lean_of, piece, skip=None):
+    """How much the least willing side used a piece: per side the outlets' mean share, then the smallest side's.
+    Only sides with an outlet here count; `skip` leaves one outlet out (a headline shouldn't vouch for itself)."""
+    sides = defaultdict(list)
+    for i, used in use.items():
+        if i != skip:
+            sides[lean_of[i]].append(used.get(piece, 0))
+    return min((sum(x) / len(x) for x in sides.values()), default=0)
+
+
+def pick_title(arts, lean_of, names=None, used=frozenset()):
+    """The card's title: one of its headlines (see MARGIN). Titles in `used` are taken when any other is left."""
+    have = [a for a in arts if bare(a["title"])]
+    candidates = [a for a in have if bare(a["title"]) not in used] or have or arts
+    use = usage(arts, names)
+    weight = {p: shared(use, lean_of, p) for p in {p for u in use.values() for p in u}}
+    keys = sorted(weight, key=lambda p: (-weight[p], p))[:KEYS]
+    total = sum(weight[k] for k in keys)
+
+    def score(a):
+        mine = pieces(a["title"], names)
+        if not mine:
+            return 0
+        plain = sum(shared(use, lean_of, p, a["source"]) for p in mine) / len(mine)
+        complete = sum(weight[k] for k in keys if k in mine) / total if total else 0
+        return plain * complete - ASK * bool(re.search("[?!？！]", a["title"]))
+    scored = [(a, score(a)) for a in candidates]
+    best = max(x for _, x in scored)
+    if best <= 0:
+        return max(candidates, key=lambda a: a["at"])
+    # The newest of the near-best: a developing story moves on. Hanja abbreviations lose only exact ties.
+    return max(((a, x) for a, x in scored if x >= MARGIN * best),
+               key=lambda ax: (ax[0]["at"], not HANJA.search(ax[0]["title"]), ax[1]))[0]
+
+
 def copies_wire(a, earlier):
     """Headline nearly identical to one a wire service ran first."""
     def key(t):
@@ -504,12 +576,10 @@ def stories(db, sources, now):
         for g, x in total.items():
             index[g][k] = x / norm
     near = defaultdict(set)
-    typical = {}
     heads = vectors([a | {"text": ""} for a in keyed])  # headlines alone tell the same event from the same topic
     core = [list(members) for members, _ in groups]  # the story's own headlines, before loose matches join below
     for i, v in enumerate(vecs):
         for k, x in similar(v, index).items():
-            typical[i, k] = x
             if x >= NEAR and articles[i]["source"] not in near[k] and any(
                     sum(y * heads[j].get(g, 0) for g, y in heads[i].items()) >= HEADLINE for j in core[k]):
                 near[k].add(articles[i]["source"])
@@ -527,9 +597,7 @@ def stories(db, sources, now):
         watched = {s for s, since, until in watch if since <= start and until >= start + GRACE}
         status = {s: "covered" if s in ran else "similar" if s in near[k] else "absent" if s in watched else "unknown"
                   for s in lean_of}
-        # Headline: the most typical one, from a 중도 outlet when there is one.
-        lead = max(members, key=lambda i: (lean_of[articles[i]["source"]] == "중도", typical.get((i, k), 0)))
-        out.append({"lead": articles[lead], "start": start, "status": status, "watched": watched,
+        out.append({"start": start, "status": status, "watched": watched,
                     "young": now < start + GRACE,
                     "articles": [a | {"wire": copies_wire(a, arts[:n])} for n, a in enumerate(arts)]})
     # One event can come out as two stories with nearly the same articles: keep the bigger one.
@@ -539,6 +607,10 @@ def stories(db, sources, now):
         if all(len(links & other) < 0.9 * len(links) for _, other in kept):
             kept.append((s, links))
     out = [s for s, _ in kept]
+    used = set()  # bigger stories choose first, and no title appears twice
+    for s in sorted(out, key=lambda s: -len(s["articles"])):
+        s["lead"] = pick_title(s["articles"], lean_of, names, used)
+        used.add(bare(s["lead"]["title"]))
     mark_undercovered(out, lean_of)
     return sorted(out, key=lambda s: (-list(s["status"].values()).count("covered"), -s["start"]))
 
@@ -682,11 +754,14 @@ def show(story, sources):
     meter = "" if story["young"] or everyone else (
         f'<span class="skew {side}">치우침<i style="--s:{abs(k)}%" aria-hidden="true"></i>'
         f'{f"{side} 쪽 {abs(k)}" if k else "0"}</span>')
-    when = f'<p class="soft">{clock(story["start"])} 첫 보도, 기사 {len(story["articles"])}건{" · " + meter if meter else ""}</p>'
+    lead = story["lead"]
+    source = "제목: " + e(next((s["name"] for s in sources if s["id"] == lead["source"]), lead["source"]))
+    meter = " · " + meter if meter else ""
+    lines = (f'<p class="soft">{why(u)}</p><p class="soft">{source}{meter}</p>' if u else
+             f'<p class="soft">{source} · {clock(story["start"])} 첫 보도, 기사 {len(story["articles"])}건{meter}</p>')
     data = f'data-under="{u["side"] if u else ""}" data-src="{e(" ".join(ran))}"'
     return (f'<details class="row{" under" if u else ""}" {data}><summary>{chart(story, sources)}'
-            f'<div>{flag}<h3>{e(story["lead"]["title"])}</h3>'
-            f'{f"<p class=soft>{why(u)}</p><p class=soft>{meter}</p>" if u else when}</div>'
+            f'<div>{flag}<h3>{e(bare(lead["title"]) or lead["title"])}</h3>{lines}</div>'
             f'<div class="tally">{counts}</div></summary>'
             f'<figure class="zoom">{chart(story, sources, big=True)}<div class="tally">{counts}</div>{LEGEND}</figure>'
             f'{panel(story, sources)}</details>')

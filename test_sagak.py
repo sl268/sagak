@@ -22,6 +22,15 @@ def item(n, title, at, text=""):
     return (f"https://example.com/{n}", title, text, at)
 
 
+LEAN = {s["id"]: sagak.SIDE[s["lean"]] for s in SOURCES}
+
+
+def arts(*rows):
+    """(source, title[, minutes]) -> article dicts, published `minutes` (default: row number) after NOW - 10 h"""
+    return [{"link": f"https://e.kr/{n}", "source": r[0], "title": r[1], "text": "",
+             "at": NOW - 10 * HOUR + 60 * (r[2] if len(r) > 2 else n)} for n, r in enumerate(rows)]
+
+
 class Parsing(unittest.TestCase):
     def test_every_date_format_seen_in_the_feeds(self):
         want = datetime(2026, 12, 16, 20, 0, 0, tzinfo=timezone.utc).timestamp()
@@ -176,6 +185,52 @@ class FactsOnly(unittest.TestCase):
         path.write_text("id,name,lean,basis,feeds\nhani,한겨레,진보,[1],https://a.kr/rss\n#off,끈 곳,보수,,https://b.kr\n", encoding="utf-8")
         self.assertEqual([(s["id"], s["opinion"]) for s in sagak.load_sources(path)], [("hani", "")])
         self.assertEqual({s["id"]: s["opinion"] for s in sagak.load_sources(sagak.ROOT / "sources.csv")}["donga"], r"/news/Opinion/")
+
+
+class Titles(unittest.TestCase):
+    def test_labels_come_off_both_ends_only(self):
+        b = sagak.bare
+        self.assertEqual(b("[속보] 서울대 학생총회 개의"), "서울대 학생총회 개의")
+        self.assertEqual(b("[단독][영상] 서울대 학생총회 개의(종합2보)"), "서울대 학생총회 개의")
+        self.assertEqual(b('김민석 "소통 희망" [짤e몽땅]'), '김민석 "소통 희망"')
+        self.assertEqual(b("<오후 8시 기준> 투표율 30%"), "투표율 30%")
+        self.assertEqual(b("시(詩)와 사색"), "시(詩)와 사색")
+        self.assertEqual(b("코스피 회복(0.5%)"), "코스피 회복(0.5%)")  # only known words in end parentheses
+        self.assertEqual(b("[포토]"), "")
+
+    def test_the_title_uses_words_every_side_used(self):
+        plain = "김민석 총리, 대학생들에 만남 제안"
+        rows = [(i, plain) for i in ("L1", "L2", "yna", "R1", "R2")] + [("R3", "몸 낮춘 김민석, 대학생들에 백기", 99)]
+        self.assertEqual(sagak.pick_title(arts(*rows), LEAN)["title"], plain)
+        self.assertEqual(sagak.pick_title(arts(*[r for r in rows if r[0] != "yna"]), LEAN)["title"], plain)
+        use = {"L1": {"백기": 1.0}, "L2": {}, "R1": {"백기": 1.0}}
+        self.assertEqual(sagak.shared(use, LEAN, "백기"), 0.5)
+        self.assertEqual(sagak.shared(use, LEAN, "백기", skip="L1"), 0)  # a headline doesn't vouch for itself
+
+    def test_a_headline_missing_the_key_fact_loses(self):
+        full = "서울대 학생총회 탄핵 규탄 결의안 가결"
+        rows = [(i, full) for i in ("L1", "L2", "L3", "yna", "R1", "R2", "R3")] + [(i, "부산대 학생총회 탄핵 규탄", 99) for i in ("L4", "R4")]
+        self.assertEqual(sagak.pick_title(arts(*rows), LEAN)["title"], full)
+
+    def test_the_newest_of_the_near_best_wins(self):
+        early, late = "서울대 학생총회 개의…탄핵 규탄 결의 논의", "서울대 학생총회 탄핵 규탄 결의 가결"
+        rows = [(i, early, 1) for i in ("L1", "L2", "L3", "yna", "R1", "R2", "R3")] + [(i, late, 60) for i in ("L4", "yna", "R4")]
+        self.assertEqual(sagak.pick_title(arts(*rows), LEAN)["title"], late)
+
+    def test_no_title_twice(self):
+        rows = [(i, "서울대 학생총회 탄핵 규탄 가결") for i in ("L1", "yna", "R1")] + [(i, "서울대 학생총회 가결") for i in ("L2", "R2")]
+        a = arts(*rows)
+        first = sagak.pick_title(a, LEAN)
+        second = sagak.pick_title(a, LEAN, used={sagak.bare(first["title"])})
+        self.assertNotEqual(sagak.bare(second["title"]), sagak.bare(first["title"]))
+        self.assertIn(sagak.pick_title(a, LEAN, used={sagak.bare(x["title"]) for x in a}), a)  # none left: still one
+
+    def test_an_outlet_running_many_headlines_counts_once(self):
+        rows = [("R1", "서울대 총회 들불")] + [("R1", f"서울대 총회 소식 {n}") for n in range(9)] + [("L1", "서울대 총회")]
+        use = sagak.usage(arts(*rows))
+        self.assertAlmostEqual(use["R1"]["들불"], 0.1)
+        self.assertAlmostEqual(use["R1"]["서울"], 1.0)
+        self.assertIn('"소통', sagak.pieces('김민석 "소통 희망"'))
 
 
 class Undercovered(unittest.TestCase):
@@ -497,6 +552,16 @@ class Undercovered(unittest.TestCase):
         self.assertNotIn("{{", page)
         self.assertIn("진보 매체가 덜 다룬 <b>1</b>", page)
         self.assertIn("진보 매체 4곳 가운데 한 곳도 쓰지 않았습니다. 평소 보도량대로라면 2.1곳", page)
+
+    def test_card_title_has_no_label_and_names_its_outlet(self):
+        story, db = self.run_day()
+        watch = db.execute("SELECT * FROM watch").fetchall()
+        story["lead"] = story["lead"] | {"title": "[속보] 서울북부지방법원장 사의 표명(종합)", "source": "yna"}
+        page = sagak.render([story], SOURCES, watch, 9, NOW)
+        self.assertIn("<h3>서울북부지방법원장 사의 표명</h3>", page)
+        self.assertIn("제목: yna", page)
+        story["lead"]["title"] = "[포토]"
+        self.assertIn("<h3>[포토]</h3>", sagak.render([story], SOURCES, watch, 9, NOW))  # nothing left: as published
 
 
 if __name__ == "__main__":
