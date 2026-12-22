@@ -61,6 +61,34 @@ class Hanja(unittest.TestCase):
         self.assertEqual(h("시(詩)와 사색").split(), ["시(", "시", ")와", "사색"])
         self.assertIn("㪌", h("㪌"))  # not in the table: left as it is
 
+    def test_a_surname_learns_who_it_means_from_the_texts(self):
+        def said(*pairs):
+            return [{"title": t, "text": x} for t, x in pairs]
+        about = "조희대 대법원장의 탄핵소추안을 두고 여야가 맞섰다."
+        three = said(("曺 탄핵 공방", about), ("與 '曺탄핵' 강행", "국회는 조희대 대법원장 탄핵을 표결한다."),
+                     ("曺 측 답변서 제출", "조희대는 답변서를 냈다고 밝혔다. 조만간 심리가 열린다."))
+        self.assertEqual(sagak.learn_names(three), {"曺": "조희대"})
+        self.assertEqual(sagak.learn_names(three[:2]), {})  # too few to tell
+        self.assertEqual(sagak.learn_names([a | {"text": ""} for a in three]), {})  # sitemap entries have no text
+        split = said(*[("金여사 일정", f"{n} 여사가 일정을 소화했다고 대변인이 밝혔다.") for n in ("김혜경", "김혜경", "김건희", "김건희")])
+        self.assertEqual(sagak.learn_names(split), {})  # the texts do not agree
+        self.assertEqual(sagak.learn_names(said(*[("韓 임명 강행", "한준호 장관 임명을 두고 국회가 맞섰다.")] * 3)), {})
+        self.assertEqual(sagak.learn_names(said(*[("曺尹 회동", about)] * 3)), {})  # a compound is not a surname
+
+    def test_a_learned_name_puts_the_headline_in_its_story(self):
+        db = sagak.open_db(":memory:")
+        self.addCleanup(db.close)
+        rows = [(i, "조희대 탄핵 비난 성명", "") for i in ("yna", "R1", "R2", "R3")]
+        rows += [(i, "한동훈 탄핵 비난 성명", "") for i in ("L1", "L2", "L3", "L4")] + [("R4", "曺탄핵 비난 성명", "")]
+        rows += [(i, "曺, 국회에 답변서 제출", "조희대 대법원장이 국회에 답변서를 제출했다.") for i in ("L1", "L2", "R1")]
+        for n, (source, title, text) in enumerate(rows):
+            db.execute("INSERT INTO articles VALUES(?,?,?,?,?,1)", (f"https://e.kr/{n}", source, title, text, NOW - 10 * HOUR + n))
+        for s in SOURCES:
+            db.execute("INSERT INTO watch VALUES(?,?,?)", (s["id"], NOW - 20 * HOUR, NOW))
+        with unittest.mock.patch.object(sagak, "SHOWN", 4):
+            status = {s["lead"]["title"]: s["status"]["R4"] for s in sagak.stories(db, SOURCES, NOW)}
+        self.assertEqual(status, {"조희대 탄핵 비난 성명": "covered", "한동훈 탄핵 비난 성명": "absent"})
+
     def test_a_hanja_headline_counts_for_the_story_in_hangul(self):
         # R4 writes 北/美 where the others write 북한/미국; every other word is shared with a second story.
         db = sagak.open_db(":memory:")
