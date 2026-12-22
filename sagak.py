@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """sagak (사각): which Korean outlets covered a story, and which side of the press covered it less."""
 import argparse, csv, functools, gzip, hashlib, html, io, itertools, math, os, re, shutil, sqlite3, ssl, subprocess, sys
-import tarfile, time, webbrowser
+import tarfile, time, unicodedata, webbrowser
 import urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -32,6 +32,27 @@ HEADLINE = 0.25  # ...unless no headline of its is this close to one in the stor
 OFFTOPIC = re.compile(r"날씨|기온|체감온도|아침 최저|낮 최고|영하권|미세먼지|부고|부음|[모부]친상|빙[모부]상|장[인모]상|"
                       r"발인|운세|MBTI|띠별|별자리|\[인사\]|주요\s*일정|\[게시판\]|로또|외국환시세|"
                       r"흐리고|맑고|비·눈|눈·비|비나 눈|비 또는 눈|산지\s*(최대\s*)?\d+\s*(㎝|cm)", re.I)  # not 한파/추위: 한파 쉼터, 취업한파
+# Hanja in headlines (美, 北, 李 …) are compared as Hangul. Readings are the standard ones in the form that starts a
+# word (李 이, 女 여; 習 시 as in 시진핑). WORDS is our own list, not a published one: single characters whose
+# meaning in headlines does not change, compared both ways because Korean headlines write both (북 and 북한).
+READ = dict("""
+    美미 李이 中중 與여 日일 曺조 曹조 韓한 北북 前전 野야 女여 靑청 男남 尹윤 軍군 英영 車차 外외 故고 母모 金김 行행 銀은
+    企기 佛불 法법 檢검 年연 發발 百백 文문 伊이 張장 亞아 朴박 父부 證증 比비 獨독 人인 兆조 株주 弗불 子자 公공 詩시 對대
+    選선 無무 習시 月월 反반 協협 硏연 展전 戰전 現현 新신 後후 加가 市시 道도 州주 社사 來내 富부 史사 大대 重중 任임 陸육
+    非비 全전 長장 脫탈 乙을 休휴 役역 水수 溫온 低저 委위 通통 學학 免면 號호 意의 郡군 强강 令영 康강 洪홍 趙조 上상 花화
+    窓창 吳오 情정 談담 高고 冥명 王왕 星성 丑축 錢전 入입 衆중 遭조 難난 莫막 尋심 親친 西서 海해 巨거 正정 差차 木목 茶차
+    舊구 巴파 里이 核핵 經경 濟제 小소 愛애 印인 尼니 家가 路노 祭제 需수 品품 丙병 寅인 色색 原원 電전 用용 說설 國국 防방
+    訪방 鄭정 勞노 食식 香향 寺사 狂광 氣기 先선 誌지 神신 心심 盧노 土토 刑형 急급 本본 紙지 推추 敲고 丁정 卯묘 辭사 知지
+    音음 識식 老노 多다 味미 樂낙 崔최 安안 黃황 宋송 柳유 劉유 姜강 秋추 潘반 林임 孫손 權권 沈심 河하 嚴엄 卞변 禹우 元원
+    徐서 申신 千천 許허 玄현 具구 辛신 池지 周주 閔민 兪유 延연 蔡채 陳진 楊양 馬마 方방 孔공 石석 裵배 成성 奇기 太태 卓탁
+    表표 明명 魏위 秦진 呂여 余여 羅나 廉염 慶경 露로 濠호 臺대 歐구 越월 泰태 蘇소 黨당 政정 府부 院원 憲헌 裁재 判판 警경
+    特특 統통 監감 議의 會회 官관 次차 首수 相상 總총 領영 南남 東동 半반 島도 朝조 鮮선 民민 主주 共공 和화 族족 稅세 罪죄
+    """.split())
+WORDS = {w[0]: w[1:] for w in """
+    美미국 中중국 日일본 韓한국 北북한 英영국 佛프랑스 獨독일 伊이탈리아 加캐나다 亞아시아 印인도 露러시아 濠호주 臺대만
+    歐유럽 越베트남 泰태국 與여당 野야당 靑청와대 檢검찰 警경찰 法법원 銀은행 證증권 百백화점 硏연구원 弗달러 女여성 男남성
+    """.split()}
+HANJA = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
 GRACE = 6 * HOUR  # how long an outlet gets to pick a story up before silence counts
 SHOWN = 7  # outlets that must have run a story before it appears at all, new or flagged
 MAIN = 0.5  # after GRACE, an unflagged story stays only if more than this share ran it, each side weighing the same
@@ -240,6 +261,17 @@ def ingest(db, sources):
 
 # ---------- stories ----------
 
+def hangul(s, names=None):
+    """Text as it is compared, hanja turned into Hangul: each run of hanja becomes its reading, and a single character
+    also its full word from WORDS or `names` (曺탄핵 -> 조 조희대 탄핵). Lookalike characters are unified first."""
+    def word(m):
+        run = m.group()
+        reading = "".join(READ.get(c, c) for c in run)
+        full = ((names or {}).get(run) or WORDS.get(run)) if len(run) == 1 else None
+        return f" {reading} {full} " if full and full != reading else f" {reading} "
+    return HANJA.sub(word, unicodedata.normalize("NFKC", s))
+
+
 def grams(s, n=2):
     """Character n-grams inside words: copes with Korean particles without a morphological analyser."""
     return Counter(w[i:i + n] for w in re.findall(r"\w+", s.lower()) for i in range(max(1, len(w) - n + 1)))
@@ -294,7 +326,7 @@ def similar(v, index):
 def copies_wire(a, earlier):
     """Headline nearly identical to one a wire service ran first."""
     def key(t):
-        return set(grams(re.sub(r"\[(속보|단독)\]|\((종합\d*보?|상보)\)", "", t), 3))
+        return set(grams(hangul(re.sub(r"\[(속보|단독)\]|\((종합\d*보?|상보)\)", "", t)), 3))
     mine = key(a["title"])
     return a["source"] not in WIRES and any(
         len(mine & k) >= 0.8 * len(mine | k) for k in (key(b["title"]) for b in earlier if b["source"] in WIRES))
@@ -410,7 +442,8 @@ def stories(db, sources, now):
         "SELECT * FROM articles WHERE at > ? ORDER BY topical DESC, at, link", (now - WINDOW,))
         if r[1] in lean_of and not OFFTOPIC.search(r[2])]
     watch = db.execute("SELECT source, since, until FROM watch").fetchall()
-    vecs = vectors(articles)
+    keyed = [a | {"title": hangul(a["title"]), "text": hangul(a["text"] or "")} for a in articles]  # as compared
+    vecs = vectors(keyed)
     n_topical = sum(a["topical"] for a in articles)
     groups = [g for g in group(vecs[:n_topical]) if len({articles[i]["source"] for i in g[0]}) >= 2]
 
@@ -421,7 +454,7 @@ def stories(db, sources, now):
             index[g][k] = x / norm
     near = defaultdict(set)
     typical = {}
-    heads = vectors([a | {"text": ""} for a in articles])  # headlines alone tell the same event from the same topic
+    heads = vectors([a | {"text": ""} for a in keyed])  # headlines alone tell the same event from the same topic
     core = [list(members) for members, _ in groups]  # the story's own headlines, before loose matches join below
     for i, v in enumerate(vecs):
         for k, x in similar(v, index).items():

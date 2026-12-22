@@ -47,6 +47,35 @@ class Parsing(unittest.TestCase):
         self.assertEqual(sagak.parse_feed(xml), (True, [("https://a.kr/2", '권익위 "회피 의무 없어"', "", NOW)]))
 
 
+class Hanja(unittest.TestCase):
+    def test_hanja_is_compared_as_hangul(self):
+        h = sagak.hangul
+        self.assertEqual(h("李대통령").split(), ["이", "대통령"])
+        self.assertEqual(h("李대통령"), h("李대통령"))  # the lookalike 李 some outlets send
+        self.assertEqual(h("韓美 정상").split(), ["한미", "정상"])  # a compound is read, never expanded
+        self.assertEqual(h("北 미사일").split(), ["북", "북한", "미사일"])  # both ways Korean headlines write it
+        self.assertEqual(h("軍 원로").split(), ["군", "원로"])
+        self.assertEqual(h("전년比 40%").split(), ["전년", "비", "40%"])  # 比 is ambiguous: reading only
+        self.assertEqual(h("曺탄핵", {"曺": "조희대"}).split(), ["조", "조희대", "탄핵"])
+        self.assertEqual(h("曺尹 회동", {"曺": "조희대"}).split(), ["조윤", "회동"])
+        self.assertEqual(h("시(詩)와 사색").split(), ["시(", "시", ")와", "사색"])
+        self.assertIn("㪌", h("㪌"))  # not in the table: left as it is
+
+    def test_a_hanja_headline_counts_for_the_story_in_hangul(self):
+        # R4 writes 北/美 where the others write 북한/미국; every other word is shared with a second story.
+        db = sagak.open_db(":memory:")
+        self.addCleanup(db.close)
+        rows = [(i, "북한, 미국 비난 성명") for i in ("yna", "R1", "R2", "R3")]
+        rows += [(i, "중국, 일본 비난 성명") for i in ("L1", "L2", "L3", "L4")] + [("R4", "北, 美 비난 성명")]
+        for n, (source, title) in enumerate(rows):
+            db.execute("INSERT INTO articles VALUES(?,?,?,?,?,1)", (f"https://e.kr/{n}", source, title, "", NOW - 10 * HOUR + n))
+        for s in SOURCES:
+            db.execute("INSERT INTO watch VALUES(?,?,?)", (s["id"], NOW - 20 * HOUR, NOW))
+        with unittest.mock.patch.object(sagak, "SHOWN", 4):
+            status = {s["lead"]["title"]: s["status"]["R4"] for s in sagak.stories(db, SOURCES, NOW)}
+        self.assertEqual(status, {"북한, 미국 비난 성명": "covered", "중국, 일본 비난 성명": "absent"})
+
+
 class Watching(unittest.TestCase):
     def setUp(self):
         self.db = sagak.open_db(":memory:")
