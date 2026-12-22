@@ -34,9 +34,11 @@ OFFTOPIC = re.compile(r"날씨|기온|체감온도|아침 최저|낮 최고|영�
                       r"흐리고|맑고|비·눈|눈·비|비나 눈|비 또는 눈|산지\s*(최대\s*)?\d+\s*(㎝|cm)", re.I)  # not 한파/추위: 한파 쉼터, 취업한파
 # Not facts: opinion pieces and ads are never collected. Matched only inside a bracket label at the start or end of a
 # headline; outlets whose addresses mark opinion also get a rule in sources.csv (column "opinion"). Our own list, not
-# a published one, checked on 2026-12-21..23 (KBS's [뉴스광장 …] is a news programme, so 광장 is not on it).
+# a published one, checked on 2026-12-16..23 (KBS's [뉴스광장 …] is a news programme, so 광장 is not on it). Photo and
+# video essays stay: pictures carry them. Columns whose names have none of these words are named (the frequent ones).
 OPINION = re.compile(r"사설|칼럼|시론|기고|논단|만평|기자의 눈|기자수첩|취재수첩|데스크|오피니언|독자위원회|에세이|특파원시선|"
-                     r"\bAD\b|광고|협찬")
+                     r"지평선|여의춘추|오후여담|뉴스와 시각|뉴스룸에서|^\W*포럼\W*$|\bAD\b|광고|협찬")
+PICTURES = re.compile(r"(포토|영상|사진) ?에세이")  # kept even where the address says opinion
 TAG = r"\[[^\]]{1,30}\]|【[^】]{1,30}】|<[^>]{1,30}>|〈[^〉]{1,30}〉"  # a bracket label
 # Hanja in headlines (美, 北, 李 …) are compared as Hangul. Readings are the standard ones, mostly in the form that
 # starts a word (李 이, 女 여; 習 시 as in 시진핑). WORDS is our own list, not a published one: single characters whose
@@ -105,6 +107,8 @@ def clean_link(s):
 def opinion(title, link="", rule=""):
     """An opinion piece or an ad: a label at either end of the headline says so, or the outlet's address rule does."""
     labels = re.findall(rf"^\s*(?:{TAG})|(?:{TAG})\s*$", title)
+    if any(PICTURES.search(label) for label in labels):
+        return False
     return any(OPINION.search(label) for label in labels) or bool(rule and re.search(rule, link))
 
 
@@ -577,10 +581,15 @@ def card(arts, near, lean_of, watch, now):
 # worded a story could not be told apart from chance.
 RARE = 0.15
 PARTICLE = re.compile(r"(으로서|으로|에서|에게|에는|에선|까지|부터|이라며|이라고|라며|라고|하고|이며|과|와|은|는|이|가|을|를|에|의|도|로|만)$")
+# Words that say nothing about how a story was told: time, place-holders, common verbs. Our own list, from the words
+# that came up on 2026-12-16..23 cards. Outlet names are left out too (stories() passes them).
+FILLER = set("오늘 내일 어제 모레 올해 내년 작년 지난해 이번 이번엔 지난 당일 하루 직후 직전 만에 전에 이후 이전 앞서 계속 다시 "
+             "어디 누구 무슨 무엇 어떤 어떻게 다른 여러 모두 모든 함께 일부 있다 있어 없다 없는 같다 상황 가능 vs".split())
 
 
-def added_words(arts, lean_of, names=None):
+def added_words(arts, lean_of, names=None, outlets=()):
     """-> {side: [(word as published, [outlets that added it])]}, heaviest first (see RARE)"""
+    skip = FILLER | {o.lower() for o in outlets}
     heads, shown = defaultdict(list), {}
     for a in arts:
         words = set()
@@ -590,6 +599,8 @@ def added_words(arts, lean_of, names=None):
             trimmed = PARTICLE.sub("", w)
             w = trimmed if len(trimmed) >= 2 else w
             key = re.sub(r"\s", "", hangul(w, names))
+            if key.lower() in skip:
+                continue
             shown.setdefault(key, w)
             words.add(key)
         heads[a["source"]].append(words)
@@ -674,7 +685,7 @@ def stories(db, sources, now):
     for s in sorted(out, key=lambda s: -len(s["articles"])):
         s["lead"] = pick_title(s["articles"], lean_of, names, used)
         used.add(bare(s["lead"]["title"]))
-        s["added"] = added_words(s["articles"], lean_of, names)
+        s["added"] = added_words(s["articles"], lean_of, names, [o["name"] for o in sources])
     mark_undercovered(out, lean_of)
     return sorted(out, key=lambda s: (-list(s["status"].values()).count("covered"), -s["start"]))
 

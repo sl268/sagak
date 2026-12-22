@@ -156,13 +156,18 @@ class FactsOnly(unittest.TestCase):
     def test_opinion_is_known_by_its_label_or_the_outlets_address(self):
         o = sagak.opinion
         for title in ("[사설] 탄핵 정국의 출구", "탄핵 정국의 출구 [사설]", "[윤정호의 앵커칼럼] 출구",
-                      "[국민만평-서민호 화백] 12월 22일", "[AD] 겨울 세일", "[기자의 눈] 거짓말 장관"):
+                      "[국민만평-서민호 화백] 12월 22일", "[AD] 겨울 세일", "[기자의 눈] 거짓말 장관",
+                      "86그룹과 선택적 침묵[오후여담]", "[여의춘추] 일할 권리", "K배당은 발상[포럼]", "고려대 [지평선]",
+                      "與 입법[뉴스와 시각]", "권력의 윤리 [뉴스룸에서]", "빛의 공간[그림 에세이]", "호랑이들 [노원명 에세이]"):
             self.assertTrue(o(title), title)
         self.assertTrue(o("탄핵소추, 그 이후", "https://www.hani.co.kr/arti/opinion/column/1.html", r"/arti/(opinion|cartoon)/"))
         self.assertTrue(o("[광화문에서/이상헌]중도층", "https://www.donga.com/news/Opinion/article/all/1", r"/news/Opinion/"))
+        self.assertFalse(o("벌써 일년 [포토에세이]", "https://www.hani.co.kr/arti/opinion/dica/1.html", r"/arti/opinion/"))
         for title, link in (("李대통령 지지율 29.3%", "https://www.chosun.com/politics/opinion-poll/2026/12/21/X"),
                             ("[뉴스광장 헤드라인] 탄핵 정국", "https://news.kbs.co.kr/news/view.do?ncd=1"),
-                            ("[인터뷰] 조희대 대법원장", ""), ("사설 업체 직원 입건", ""), ("[르포] 한준호 사무소 앞", "")):
+                            ("[인터뷰] 조희대 대법원장", ""), ("사설 업체 직원 입건", ""), ("[르포] 한준호 사무소 앞", ""),
+                            ("[포토에세이] 눈사람의 눈꽃단장", ""), ("벌써 일년 [포토에세이]", ""), ("[영상에세이] 청계천", ""),
+                            ("[2026 영남미래포럼] 개막", "")):
             self.assertFalse(o(title, link), title)
 
     def test_opinion_is_never_stored_and_old_opinion_is_removed(self):
@@ -241,6 +246,11 @@ class Titles(unittest.TestCase):
                          {"진보": ["경청하겠다"], "중도": ["낮춘"], "보수": ["선긋기"]})
         self.assertEqual(added["보수"][0][1], ["R1"])
         self.assertEqual(sagak.added_words(arts(*[r for r in rows if r[0] != "yna"]), LEAN)["중도"], [])
+
+    def test_filler_words_and_outlet_names_are_not_added_words(self):
+        rows = [("L1", "김민석 오늘 학생들 만나 소통…YTN 경청하겠다")]
+        rows += [(i, "김민석 학생들 만나 소통") for i in ("L2", "L3", "yna", "R1", "R2", "R3")]
+        self.assertEqual(sagak.added_words(arts(*rows), LEAN, outlets=["YTN"])["진보"], [("경청하겠다", ["L1"])])
 
     def test_a_word_two_outlets_share_is_added_only_where_others_are_few(self):
         rows = [(i, "김민석 학생들 만나 소통 백기") for i in ("R1", "R2")] + [(i, "김민석 학생들 만나 소통") for i in
