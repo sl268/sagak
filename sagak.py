@@ -32,8 +32,8 @@ HEADLINE = 0.25  # ...unless no headline of its is this close to one in the stor
 OFFTOPIC = re.compile(r"날씨|기온|체감온도|아침 최저|낮 최고|영하권|미세먼지|부고|부음|[모부]친상|빙[모부]상|장[인모]상|"
                       r"발인|운세|MBTI|띠별|별자리|\[인사\]|주요\s*일정|\[게시판\]|로또|외국환시세|"
                       r"흐리고|맑고|비·눈|눈·비|비나 눈|비 또는 눈|산지\s*(최대\s*)?\d+\s*(㎝|cm)", re.I)  # not 한파/추위: 한파 쉼터, 취업한파
-# Hanja in headlines (美, 北, 李 …) are compared as Hangul. Readings are the standard ones in the form that starts a
-# word (李 이, 女 여; 習 시 as in 시진핑). WORDS is our own list, not a published one: single characters whose
+# Hanja in headlines (美, 北, 李 …) are compared as Hangul. Readings are the standard ones, mostly in the form that
+# starts a word (李 이, 女 여; 習 시 as in 시진핑). WORDS is our own list, not a published one: single characters whose
 # meaning in headlines does not change, compared both ways because Korean headlines write both (북 and 북한).
 READ = dict("""
     美미 李이 中중 與여 日일 曺조 曹조 韓한 北북 前전 野야 女여 靑청 男남 尹윤 軍군 英영 車차 外외 故고 母모 金김 行행 銀은
@@ -43,7 +43,7 @@ READ = dict("""
     窓창 吳오 情정 談담 高고 冥명 王왕 星성 丑축 錢전 入입 衆중 遭조 難난 莫막 尋심 親친 西서 海해 巨거 正정 差차 木목 茶차
     舊구 巴파 里이 核핵 經경 濟제 小소 愛애 印인 尼니 家가 路노 祭제 需수 品품 丙병 寅인 色색 原원 電전 用용 說설 國국 防방
     訪방 鄭정 勞노 食식 香향 寺사 狂광 氣기 先선 誌지 神신 心심 盧노 土토 刑형 急급 本본 紙지 推추 敲고 丁정 卯묘 辭사 知지
-    音음 識식 老노 多다 味미 樂낙 崔최 安안 黃황 宋송 柳유 劉유 姜강 秋추 潘반 林임 孫손 權권 沈심 河하 嚴엄 卞변 禹우 元원
+    音음 識식 老노 多다 味미 樂낙 強강 崔최 安안 黃황 宋송 柳유 劉유 姜강 秋추 潘반 林임 孫손 權권 沈심 河하 嚴엄 卞변 禹우 元원
     徐서 申신 千천 許허 玄현 具구 辛신 池지 周주 閔민 兪유 延연 蔡채 陳진 楊양 馬마 方방 孔공 石석 裵배 成성 奇기 太태 卓탁
     表표 明명 魏위 秦진 呂여 余여 羅나 廉염 慶경 露로 濠호 臺대 歐구 越월 泰태 蘇소 黨당 政정 府부 院원 憲헌 裁재 判판 警경
     特특 統통 監감 議의 會회 官관 次차 首수 相상 總총 領영 南남 東동 半반 島도 朝조 鮮선 民민 主주 共공 和화 族족 稅세 罪죄
@@ -53,12 +53,13 @@ WORDS = {w[0]: w[1:] for w in """
     歐유럽 越베트남 泰태국 與여당 野야당 靑청와대 檢검찰 警경찰 法법원 銀은행 證증권 百백화점 硏연구원 弗달러 女여성 男남성
     """.split()}
 HANJA = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
-# A surname alone (曺, 李) also stands for the full name the articles' own texts use that week (曺 -> 조희대), if
-# they agree: at least 3 such headlines with text, the name in at least half of those texts, and at least twice as
-# often as the next. Our own rule, not a published one; set on 2026-12-15..23, where it learned 曺 조희대, 李 이재명,
-# 文 문재인, and 尹 윤석열 or 張 장동혁 when they were in the news, and nothing for a 金 the texts split on.
+# A surname alone (曺, 李) also stands for the full name the articles' own texts use in the last 3 days (曺 -> 조희대),
+# if they agree: the name in at least 3 of those texts, in at least half of them, and at least twice as often as the
+# next. Reporters' bylines (홍길동 기자 =) are not counted. Our own rule, not a published one; checked on
+# 2026-12-15..23 (see the README's limits for when two people share a surname).
 SURNAMES = set("李曺曹尹文張習朴金趙洪吳鄭盧崔安黃宋柳劉姜秋潘林孫權沈")
 NAMED = (3, 0.5, 2)
+BYLINE = re.compile(r"(?:[가-힣]{2,4} ){0,2}[가-힣]{2,4} ?(?:선임|수석|객원)?(?:기자|특파원)(?![가-힣])")  # up to 3 names
 GRACE = 6 * HOUR  # how long an outlet gets to pick a story up before silence counts
 SHOWN = 7  # outlets that must have run a story before it appears at all, new or flagged
 MAIN = 0.5  # after GRACE, an unflagged story stays only if more than this share ran it, each side weighing the same
@@ -288,11 +289,12 @@ def learn_names(articles):
         for run in set(HANJA.findall(unicodedata.normalize("NFKC", a["title"]))) & SURNAMES:
             uses[run] += 1
             # Korean names are three syllables; the first three of each word, so 조희대의 counts as 조희대
-            said[run].update({w[:3] for w in re.findall(r"[가-힣]{3,}", a["text"]) if w[0] == READ[run]})
+            words = re.findall(r"[가-힣]{3,}", BYLINE.sub(" ", a["text"]))
+            said[run].update({w[:3] for w in words if w[0] == READ[run]})
     names = {}
     for run, n in uses.items():
         (name, k), *rest = said[run].most_common(2) or [("", 0)]
-        if n >= least and k >= share * n and k >= lead * (rest[0][1] if rest else 0):
+        if k >= least and k >= share * n and k >= lead * (rest[0][1] if rest else 0):
             names[run] = name
     return names
 

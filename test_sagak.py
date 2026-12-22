@@ -74,6 +74,17 @@ class Hanja(unittest.TestCase):
         self.assertEqual(sagak.learn_names(split), {})  # the texts do not agree
         self.assertEqual(sagak.learn_names(said(*[("韓 임명 강행", "한준호 장관 임명을 두고 국회가 맞섰다.")] * 3)), {})
         self.assertEqual(sagak.learn_names(said(*[("曺尹 회동", about)] * 3)), {})  # a compound is not a surname
+        byline = said(*[("曺 탄핵 표결 연기", "(서울=연합뉴스) 조다운 기자 = 대법원장 탄핵 표결이 미뤄졌다.")] * 3)
+        self.assertEqual(sagak.learn_names(byline), {})  # the reporter's name is not who the headline is about
+        pair = said(*[("曺 탄핵 표결 연기", "(광주·서울=연합뉴스) 조다운 정연솔 기자 = 대법원장 탄핵 표결이 미뤄졌다.")] * 3)
+        self.assertEqual(sagak.learn_names(pair), {})  # bylines can name two or three reporters
+        thin = said(*[("金 '曺탄핵' 사과 요구", f"{n} 앞에서 박지원 의원이 사과를 요구했다고 전해졌다.")
+                      for n in ("김혜경 여사", "김혜경 여사", "김민석 총리")])
+        self.assertEqual(sagak.learn_names(thin), {})  # two texts are too few to name anyone
+
+    def test_every_surname_has_a_reading(self):
+        self.assertLessEqual(sagak.SURNAMES, set(sagak.READ))  # learn_names would stop every update otherwise
+        self.assertEqual(sagak.hangul("強행").split(), ["강", "행"])  # the form Korean headlines use
 
     def test_a_learned_name_puts_the_headline_in_its_story(self):
         db = sagak.open_db(":memory:")
