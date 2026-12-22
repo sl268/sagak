@@ -557,6 +557,43 @@ def mark_undercovered(found, lean_of):
                 s["under"] = under
 
 
+def card(arts, near, lean_of, watch, now):
+    """A story from its articles and the outlets with only something similar; None if it isn't shown at all."""
+    arts = sorted(arts, key=lambda a: a["at"])
+    ran = {a["source"] for a in arts}
+    start = arts[0]["at"]
+    if len(ran) < SHOWN or arts[-1]["at"] < now - 24 * HOUR:
+        return None
+    watched = {s for s, since, until in watch if since <= start and until >= start + GRACE}
+    status = {s: "covered" if s in ran else "similar" if s in near else "absent" if s in watched else "unknown"
+              for s in lean_of}
+    return {"start": start, "status": status, "watched": watched, "young": now < start + GRACE, "near": near,
+            "articles": [a | {"wire": copies_wire(a, arts[:n])} for n, a in enumerate(arts)]}
+
+
+# Two cards that would pick the same title and share at least this share of the smaller card's articles are one event.
+# Our own rule, checked on 2026-12-21..23: 9 of the 12 pairs of cards that picked the same title shared half or more.
+JOIN = 0.5
+
+
+def join_same(found, title_of, rebuild):
+    """Merge cards that would show the same title (same article, or the same words once labels are off) and share
+    JOIN of the smaller card's articles, until none are left. rebuild(articles, near) -> the merged card or None."""
+    def entry(s):
+        t = title_of(s)
+        return s, t["link"], bare(t["title"]) or t["title"], {a["link"] for a in s["articles"]}
+    cards = [entry(s) for s in found]
+    while True:
+        cards.sort(key=lambda c: -len(c[3]))
+        pair = next(((x, y) for n, x in enumerate(cards) for y in cards[n + 1:]
+                     if (x[1] == y[1] or x[2] == y[2]) and len(x[3] & y[3]) >= JOIN * min(len(x[3]), len(y[3]))), None)
+        if not pair:
+            return [c[0] for c in cards]
+        (a, *_), (b, *_) = pair
+        merged = rebuild(list({x["link"]: x for x in a["articles"] + b["articles"]}.values()), a["near"] | b["near"])
+        cards = [c for c in cards if c is not pair[0] and c is not pair[1]] + [entry(merged) if merged else pair[0]]
+
+
 def stories(db, sources, now):
     """Politics/society feeds define the stories; whole-site sitemaps then show who else ran them."""
     lean_of = {s["id"]: SIDE[s["lean"]] for s in sources}
@@ -587,26 +624,16 @@ def stories(db, sources, now):
             if x >= SAME and i not in groups[k][0]:
                 groups[k][0].append(i)
 
-    out = []
-    for k, (members, _) in enumerate(groups):
-        arts = sorted((articles[i] for i in members), key=lambda a: a["at"])
-        ran = {a["source"] for a in arts}
-        start = arts[0]["at"]
-        if len(ran) < SHOWN or arts[-1]["at"] < now - 24 * HOUR:
-            continue
-        watched = {s for s, since, until in watch if since <= start and until >= start + GRACE}
-        status = {s: "covered" if s in ran else "similar" if s in near[k] else "absent" if s in watched else "unknown"
-                  for s in lean_of}
-        out.append({"start": start, "status": status, "watched": watched,
-                    "young": now < start + GRACE,
-                    "articles": [a | {"wire": copies_wire(a, arts[:n])} for n, a in enumerate(arts)]})
+    out = [s for s in (card([articles[i] for i in members], near[k], lean_of, watch, now)
+                       for k, (members, _) in enumerate(groups)) if s]
     # One event can come out as two stories with nearly the same articles: keep the bigger one.
     kept = []
     for s in sorted(out, key=lambda s: -len(s["articles"])):
         links = {a["link"] for a in s["articles"]}
         if all(len(links & other) < 0.9 * len(links) for _, other in kept):
             kept.append((s, links))
-    out = [s for s, _ in kept]
+    out = join_same([s for s, _ in kept], lambda s: pick_title(s["articles"], lean_of, names),
+                    lambda arts, near: card(arts, near, lean_of, watch, now))
     used = set()  # bigger stories choose first, and no title appears twice
     for s in sorted(out, key=lambda s: -len(s["articles"])):
         s["lead"] = pick_title(s["articles"], lean_of, names, used)

@@ -232,6 +232,15 @@ class Titles(unittest.TestCase):
         self.assertAlmostEqual(use["R1"]["서울"], 1.0)
         self.assertIn('"소통', sagak.pieces('김민석 "소통 희망"'))
 
+    def test_cards_that_would_show_the_same_title_become_one(self):
+        def story(links, title, near=()):
+            return {"articles": [{"link": c, "title": title} for c in links], "near": set(near)}
+        a, b = story("123456", "가결", ["L1"]), story("456789", "[속보] 가결", ["R1"])  # 3 of 6 shared
+        c, d = story("6wxyzv", "가결"), story("54321", "다른 제목")                    # 1 of 6; a different title
+        out = sagak.join_same([a, b, c, d], lambda s: s["articles"][0], lambda arts, near: {"articles": arts, "near": near})
+        self.assertEqual(sorted(len(s["articles"]) for s in out), [5, 6, 9])
+        self.assertIn({"L1", "R1"}, [s["near"] for s in out])
+
 
 class Undercovered(unittest.TestCase):
     def day(self, left=6, right=8, rates=None, stories=150, seed=1, slant=()):
