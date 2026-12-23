@@ -246,7 +246,8 @@ def store(db, source, feeds, complete, now, rule=""):
             first = min(filter(None, (old[2], at)), default=None)  # 국민일보's RSS dates run up to a day late
             items[link] = (old[0] or title, old[1] or text, first, old[3] or not sitemap)
     db.executemany("""INSERT INTO articles VALUES(?,?,?,?,?,?)
-                      ON CONFLICT(link) DO UPDATE SET topical = max(topical, excluded.topical)""",
+                      ON CONFLICT(link) DO UPDATE SET topical = max(topical, excluded.topical),
+                          title = excluded.title, text = coalesce(nullif(excluded.text, ''), text)""",
                    [(link, source, title, text, min(at or now, now), topical)
                     for link, (title, text, at, topical) in items.items() if not opinion(title, link, rule)])
     if complete:  # opinion pieces are still part of the lists, so they count here
@@ -652,6 +653,65 @@ def join_same(found, title_of, rebuild):
         cards = [c for c in cards if c is not pair[0] and c is not pair[1]] + [entry(merged) if merged else pair[0]]
 
 
+def alike(a, b, vec_of):
+    """Cosine similarity of two cards, each the sum of its articles' vectors"""
+    def total(s):
+        out = Counter()
+        for x in s["articles"]:
+            out.update(vec_of[x["link"]])
+        return out
+    x, y = total(a), total(b)
+    size = math.sqrt(sum(n * n for n in x.values()) * sum(n * n for n in y.values()))
+    return sum(n * y[g] for g, n in x.items() if g in y) / size if size else 0
+
+
+# Cards that pick different titles are still one event when they share an article and are at least this alike. Our own
+# rule, checked by headline on 2026-12-21..23: at 0.8 all 8 merges of the 12-23 page were one event; at 0.65 it also merged
+# 서울대's student assembly with 단국대's.
+ALIKE = 0.8
+
+
+def join_alike(found, similarity, rebuild):
+    """Merge cards that share an article and are ALIKE, the most alike pair first, until none are left. A merged card
+    is compared afresh, so a chain of cards each a little like the next does not collapse into one."""
+    cards = [(s, {a["link"] for a in s["articles"]}) for s in found]
+    known = {}  # {pair of cards: similarity}, so that a merge only costs comparisons with the new card
+
+    def score(x, y):
+        key = (id(x[1]), id(y[1]))
+        if key not in known:
+            known[key] = similarity(x[0], y[0]) if x[1] & y[1] else 0
+        return known[key]
+    every = list(cards)  # keeps merged cards alive: known goes by id
+    while True:
+        best, x, y = max(((score(x, y), x, y) for n, x in enumerate(cards) for y in cards[n + 1:]),
+                         key=lambda p: p[0], default=(0, None, None))
+        if best < ALIKE:
+            return [s for s, _ in cards]
+        a, b = x[0], y[0]
+        merged = rebuild(list({z["link"]: z for z in a["articles"] + b["articles"]}.values()), a["near"] | b["near"])
+        merged = merged or max(a, b, key=lambda s: len(s["articles"]))
+        cards = [c for c in cards if c is not x and c is not y] + [(merged, {z["link"] for z in merged["articles"]})]
+        every.append(cards[-1])
+
+
+# One event can still be two cards told in different words. An outlet that ran the other card did not skip the event,
+# so it is "similar" here, not "absent": otherwise each card can blame the side that is on the other one. Cards count
+# as the same event when their articles are at least this alike and they began within GRACE of each other. Our own rule.
+TWIN = 0.5
+
+
+def excuse_twins(found, similarity):
+    """Turn "absent" into "similar" for outlets that ran the same event on another card (see TWIN)."""
+    ran = [{i for i, state in s["status"].items() if state == "covered"} for s in found]
+    for n, a in enumerate(found):
+        for m in range(n):
+            b = found[m]
+            if abs(a["start"] - b["start"]) <= GRACE and similarity(a, b) >= TWIN:
+                for s, other in ((a, ran[m]), (b, ran[n])):
+                    s["status"].update({i: "similar" for i in other if s["status"][i] == "absent"})
+
+
 def stories(db, sources, now):
     """Politics/society feeds define the stories; whole-site sitemaps then show who else ran them."""
     lean_of = {s["id"]: SIDE[s["lean"]] for s in sources}
@@ -690,13 +750,17 @@ def stories(db, sources, now):
         links = {a["link"] for a in s["articles"]}
         if all(len(links & other) < 0.9 * len(links) for _, other in kept):
             kept.append((s, links))
-    out = join_same([s for s, _ in kept], lambda s: pick_title(s["articles"], lean_of, names),
-                    lambda arts, near: card(arts, near, lean_of, watch, now))
+    def rebuild(arts, near):
+        return card(arts, near, lean_of, watch, now)
+    vec_of = {a["link"]: v for a, v in zip(articles, vecs)}
+    out = join_same([s for s, _ in kept], lambda s: pick_title(s["articles"], lean_of, names), rebuild)
+    out = join_alike(out, lambda a, b: alike(a, b, vec_of), rebuild)
     used = set()  # bigger stories choose first, and no title appears twice
     for s in sorted(out, key=lambda s: -len(s["articles"])):
         s["lead"] = pick_title(s["articles"], lean_of, names, used)
         used.add(bare(s["lead"]["title"]))
         s["added"] = added_words(s["articles"], lean_of, names, [o["name"] for o in sources])
+    excuse_twins(out, lambda a, b: alike(a, b, vec_of))
     mark_undercovered(out, lean_of)
     return sorted(out, key=lambda s: (-list(s["status"].values()).count("covered"), -s["start"]))
 

@@ -313,6 +313,68 @@ class Titles(unittest.TestCase):
         self.assertIn({"L1", "R1"}, [s["near"] for s in out])
 
 
+class Alike(unittest.TestCase):
+    def join(self, scores, *cards):
+        """`scores` = {the two cards' links: similarity}; -> the links on each card left"""
+        found = [{"articles": [{"link": c} for c in links], "near": {links[0]}} for links in cards]
+        links = lambda s: "".join(sorted(a["link"] for a in s["articles"]))
+        out = sagak.join_alike(found, lambda a, b: scores.get(frozenset((links(a), links(b))), 0),
+                               lambda arts, near: {"articles": arts, "near": near})
+        return sorted(links(s) for s in out), out
+
+    def test_alike_cards_that_share_an_article_become_one(self):
+        left, out = self.join({frozenset(("abc", "cde")): sagak.ALIKE, frozenset(("cde", "exy")): sagak.ALIKE - 0.01},
+                              "abc", "cde", "exy")
+        self.assertEqual(left, ["abcde", "exy"])
+        self.assertIn({"a", "c"}, [s["near"] for s in out])
+
+    def test_alike_cards_with_no_article_in_common_stay_apart(self):
+        self.assertEqual(self.join({frozenset(("ab", "cd")): 1}, "ab", "cd")[0], ["ab", "cd"])
+
+    def test_a_merged_card_is_compared_afresh(self):
+        close, closer = sagak.ALIKE, sagak.ALIKE + 0.1
+        chain = {frozenset(("ab", "bc")): closer, frozenset(("bc", "cd")): close}
+        self.assertEqual(self.join(chain, "ab", "bc", "cd")[0], ["abc", "cd"])  # ab-cd were never alike
+        self.assertEqual(self.join(chain | {frozenset(("abc", "cd")): close}, "ab", "bc", "cd")[0], ["abcd"])
+
+
+class Twins(unittest.TestCase):
+    def story(self, start, **status):
+        return {"start": start, "status": status}
+
+    def test_running_the_same_event_on_another_card_is_not_silence(self):
+        a = self.story(0, L1="covered", L2="absent", R1="absent", R2="absent")
+        b = self.story(HOUR, L1="absent", L2="unknown", R1="covered", R2="absent")
+        sagak.excuse_twins([a, b], lambda *_: sagak.TWIN)
+        self.assertEqual(a["status"], {"L1": "covered", "L2": "absent", "R1": "similar", "R2": "absent"})
+        self.assertEqual(b["status"], {"L1": "similar", "L2": "unknown", "R1": "covered", "R2": "absent"})
+
+    def test_unlike_or_later_cards_excuse_nobody(self):
+        for start, similarity in ((HOUR, sagak.TWIN - 0.01), (sagak.GRACE + 1, 1)):
+            a, b = self.story(0, L1="covered", R1="absent"), self.story(start, L1="absent", R1="covered")
+            sagak.excuse_twins([a, b], lambda *_: similarity)
+            self.assertEqual((a["status"]["R1"], b["status"]["L1"]), ("absent", "absent"))
+
+    def test_cards_are_compared_by_all_their_articles(self):
+        def card(*links):
+            return {"articles": [{"link": c} for c in links]}
+        vec_of = {"a": {"x": 1.0}, "b": {"y": 1.0}, "c": {"z": 1.0}}
+        self.assertAlmostEqual(sagak.alike(card("a", "b"), card("a", "b"), vec_of), 1)
+        self.assertAlmostEqual(sagak.alike(card("a", "b"), card("a"), vec_of), math.sqrt(0.5))
+        self.assertEqual(sagak.alike(card("a"), card("c"), vec_of), 0)
+
+
+class Seen(unittest.TestCase):
+    def test_an_article_seen_again_gets_its_summary_and_new_headline(self):
+        db = sagak.open_db(":memory:")
+        def see(title, text, sitemap):
+            sagak.store(db, "L1", [(sitemap, [("https://e.kr/1", title, text, NOW)])], True, NOW)
+            return db.execute("SELECT title, text, topical FROM articles").fetchall()
+        self.assertEqual(see("논의", "", True), [("논의", "", 0)])
+        self.assertEqual(see("가결", "본회의에서 가결됐다", False), [("가결", "본회의에서 가결됐다", 1)])
+        self.assertEqual(see("가결", "", True), [("가결", "본회의에서 가결됐다", 1)])  # a sitemap has no summary to give
+
+
 class Undercovered(unittest.TestCase):
     def day(self, left=6, right=8, rates=None, stories=150, seed=1, slant=()):
         """A simulated day. Outlets run stories by habit and story size; `slant` = {story: side that skips it}."""
