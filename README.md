@@ -55,10 +55,10 @@ python3 sagak.py --update   # 최신 버전으로 바꾸고 멈춥니다
 - **'덜 다룬' 표시:** 첫 보도 뒤 6시간이 지나야 붙습니다. 아직 쓰지 않은 매체가 쓰는 중일 수도 있으니, 그때까지는 판단 없이 '방금 나온 이야기'에 둡니다.
 - **방문 횟수:** 가장 빠른 설정은 `--watch 5`입니다. 한 번 갱신할 때 요청 60번, 5MB쯤을 받습니다. robots.txt가 더 긴 간격을 요구하는 사이트는 그에 따릅니다. 데일리안은 한 시간에 한 번만 방문합니다.
 
-잠깐 끊기는 건 괜찮습니다. 대부분의 매체는 하루에서 사흘 치 기사를 목록에 올리지만, 몇 곳은 최근 10시간 치만 올립니다. 오래 끊겼다면 그 매체들은 '판단할 수 없음'으로 남습니다. 계속 켜 두기 싫다면 cron을 쓰세요:
+잠깐 끊기는 건 괜찮습니다. 대부분의 매체는 하루에서 사흘 치 기사를 목록에 올리지만, 몇 곳(TV조선 등)은 최근 4~10시간 치만 올립니다. 오래 끊겼다면 그 매체들은 '판단할 수 없음'으로 남습니다. 계속 켜 두기 싫다면 4시간 이하 간격의 cron을 쓰세요:
 
 ```
-0 */6 * * * cd /path/to/sagak && /path/to/python3 sagak.py
+0 */4 * * * cd /path/to/sagak && /path/to/python3 sagak.py
 ```
 
 ## 판단하는 방식
@@ -71,7 +71,7 @@ python3 sagak.py --update   # 최신 버전으로 바꾸고 멈춥니다
 - **덧붙인 말:** 쪽마다, 그쪽 매체 제목에는 있지만 이 이야기를 다룬 다른 매체는 15%도 쓰지 않은 낱말을 3개까지 보여 줍니다(`RARE`). 카드를 펼치면 그런 낱말을 모두, 쓴 매체와 함께 보여 줍니다. 매체마다 제목 가운데 그 낱말을 쓴 비율로 세므로, 제목을 많이 낸 매체가 앞서지 않습니다. 숫자가 든 낱말, 때를 가리키는 말이나 '있다', '어디' 같은 흔한 말(`FILLER`), 매체 이름은 뺍니다. 점수는 매기지 않습니다. 2026년 12월 21–23일 자료에서, 한 이야기를 쪽마다 얼마나 다르게 썼는지를 나타낸 숫자가 우연과 구별되지 않았기 때문입니다. 이 방법은 사각이 직접 정한 것입니다.
 - **누가 보도했나:** 대부분의 매체는 사이트 전체 기사를 담은 뉴스 사이트맵도 냅니다. 그 제목들을 이야기와 맞춰 보므로, 경제면에 실린 기사도 보도로 칩니다.
 - **의석 그림:** 이야기마다 매체 한 곳을 네모 하나로 그린 의회 의석 모양 그림이 붙습니다. 왼쪽부터 진보, 중도진보, 중도, 중도보수, 보수 다섯 구역이고(기운 정도가 덜한 두 구역은 옅은 색), 매체마다 늘 같은 자리에 앉습니다. 채운 네모는 보도함, 빈 네모는 보도 안 함, 작은 네모는 비슷한 기사만 있음, 점은 아직 판단할 수 없음(첫 보도 뒤 6시간이 안 됐거나 그 매체를 지켜보지 못함)입니다. 한쪽이 덜 다뤘으면 그쪽 두 구역이 검게 칠해집니다. 이야기를 누르면 펼쳐지면서 그림이 커져 모든 매체 이름이 나오고, 매체별 제목이 나란히 보입니다.
-- **누가 보도하지 않았나:** 첫 보도부터 적어도 6시간 뒤까지 그 매체의 목록을 빈틈없이 보았고, 그 안에 같은 사건 기사가 없을 때만 빈 네모로 표시합니다. 관련 기사는 그 제목이 이 이야기의 제목 가운데 하나와 가까울 때만 '비슷한 기사'로 칩니다(`HEADLINE`). 그렇지 않으면 같은 주제의 다른 이야기이므로, 이 이야기는 보도하지 않은 것으로 봅니다.
+- **누가 보도하지 않았나:** 첫 보도부터 적어도 6시간 뒤까지 그 매체의 목록을 빈틈없이 보았고, 그 안에 같은 사건 기사가 없을 때만 빈 네모로 표시합니다. 6시간은 두 번째 매체가 보도한 때부터 셉니다. 느슨하게 붙은 옛 기사 한 건이 시작을 며칠 앞당기지 않게 하려는 것입니다. 관련 기사는 그 제목이 이 이야기의 제목 가운데 하나와 가까울 때만 '비슷한 기사'로 칩니다(`HEADLINE`). 그렇지 않으면 같은 주제의 다른 이야기이므로, 이 이야기는 보도하지 않은 것으로 봅니다.
 - **덜 다룬:** 다음 절을 보세요.
 - **순서:** 맨 위는 '주요 뉴스'입니다. 매체 26곳 중 23곳쯤 이상이 다룬 이야기이고, 여기서도 세 쪽을 같은 무게로 셉니다(`TOP`, 87%. 23곳이 다뤘어도, 빠진 3곳에 중도 매체가 있고 보수 매체가 없으면 들지 못합니다). 그다음은 '덜 다룬' 이야기, 방금 나온 이야기, 그리고 나머지를 가장 한쪽으로 치우친 것부터 치우침(아래) 순으로 놓습니다. '덜 다룬' 이야기는 매체 절반 넘게 다루지 않았어도 보여 줍니다. 한쪽이 건너뛴 이야기는 애초에 그쪽 매체만큼 수가 빠지기 때문입니다. 2026년 12월 18일 데이터에서 '덜 다룬' 이야기는 모두 11곳 이하가 다룬 것이었습니다.
 - **통신사 제목과 거의 같음:** 앞서 연합뉴스나 뉴시스가 낸 제목과 거의 같다는 뜻입니다. 통신 기사를 받아썼다는 힌트일 뿐 증거는 아닙니다.
@@ -227,10 +227,10 @@ How live it is:
 - **덜 다룬 flags:** never sooner than 6 hours after the first report. An outlet that has not written yet may still be writing, so until then a story sits under "방금 나온 이야기" with no verdict.
 - **Visits:** `--watch 5` is the fastest setting. Each update is about 60 requests and 5 MB. If a site's robots.txt asks for a longer pause it gets one: 데일리안 is visited once an hour.
 
-Gaps are fine if they are short. Most outlets list one to three days of articles, but a few list only the last ten hours, and after a longer gap the tool has to answer "unknown" for them. If you would rather not keep it running, use cron:
+Gaps are fine if they are short. Most outlets list one to three days of articles, but a few (such as TV조선) list only the last 4–10 hours, and after a longer gap the tool has to answer "unknown" for them. If you would rather not keep it running, use cron every 4 hours or less:
 
 ```
-0 */6 * * * cd /path/to/sagak && /path/to/python3 sagak.py
+0 */4 * * * cd /path/to/sagak && /path/to/python3 sagak.py
 ```
 
 ## How it decides
@@ -243,7 +243,7 @@ Gaps are fine if they are short. Most outlets list one to three days of articles
 - **Words each side added:** for each side, up to 3 words its outlets' headlines used that fewer than 15% of the story's other outlets used (`RARE`). Opened, the card lists every such word with the outlets that used it. Each outlet counts by the share of its headlines with the word, so one that ran many headlines does not come first. Words with digits, common words for time and the like (오늘, 있다, 어디 …, `FILLER`) and outlet names are left out. There is no score: on data from 21–23 December 2026, a number for how differently each side worded one story could not be told apart from chance. The method is this project's own.
 - **Who ran it:** most outlets also publish a news sitemap listing everything on their site. Those headlines are matched against the stories, so a story filed under economy still counts.
 - **Seat chart:** each story is drawn as a chamber with one square per outlet in five blocks from left to right (진보, 중도진보, 중도, 중도보수, 보수; the two leaning blocks in lighter colours), and every outlet always in the same seat. Filled means it ran the story, hollow means it did not, a small square means it ran only something similar, and a dot means there is no telling yet: the story is under 6 hours old, or the outlet was not being watched. When one side covered a story less, both of its blocks sit in black. Click a story to open it: the chamber grows to show every outlet by name, and every headline is listed side by side.
-- **Who did not run it:** an outlet is marked hollow only if its lists were seen without a gap from the story's first report until at least 6 hours later, and nothing in them is about the same event. A related article only counts as "similar" if its headline is close to one of the story's own headlines (`HEADLINE`); otherwise it is a different story on the same topic, and the outlet counts as not having run this one.
+- **Who did not run it:** an outlet is marked hollow only if its lists were seen without a gap from the story's first report until at least 6 hours later, and nothing in them is about the same event. The 6 hours are counted from the second outlet to run it, so that one loosely matched old article cannot move the start back by days. A related article only counts as "similar" if its headline is close to one of the story's own headlines (`HEADLINE`); otherwise it is a different story on the same topic, and the outlet counts as not having run this one.
 - **덜 다룬 (covered less):** see the next section.
 - **Order:** 주요 뉴스 first: stories about 23 of the 26 outlets ran, the sides again weighing the same (`TOP`, 87%; a story 23 ran misses it only when the three missing include a 중도 outlet and no 보수 one). Then the flagged stories, the newest, and everything else by 치우침 (below), most one-sided first. Flagged stories are shown even when fewer than half the outlets ran them: a story one side skipped is missing those outlets by definition, and in the 2026-12-18 data no flagged story had more than 11.
 - **통신사 제목과 거의 같음:** the headline nearly matches one 연합뉴스 or 뉴시스 ran earlier. A hint that it is wire copy, not proof.

@@ -29,8 +29,9 @@ NEAR = 0.14   # an outlet with anything this close is never called absent; by 0.
 HEADLINE = 0.25  # ...unless no headline of its is this close to one in the story. Checked by hand on 105 such
                  # pairs: below 0.25, 66 of 71 were a different story on the same topic, not the same event
 # Not news: weather, obituaries, horoscopes, personnel lists, schedules, rate tables. Matched against headlines.
-OFFTOPIC = re.compile(r"날씨|기온|체감온도|아침 최저|낮 최고|영하권|미세먼지|부고|부음|[모부]친상|빙[모부]상|장[인모]상|"
-                      r"발인|운세|MBTI|띠별|별자리|\[인사\]|주요\s*일정|\[게시판\]|로또|외국환시세|"
+# 부고, 부음 and 발인 only where a word starts: 경부고속도로, 고발인, 외부음식 and 개발인가 are news.
+OFFTOPIC = re.compile(r"날씨|기온|체감온도|아침 최저|낮 최고|영하권|미세먼지|(?<![가-힣])(?:부고|부음|발인)|[모부]친상|빙[모부]상|장[인모]상|"
+                      r"운세|MBTI|띠별|별자리|\[인사\]|주요\s*일정|\[게시판\]|로또|외국환시세|"
                       r"흐리고|맑고|비·눈|눈·비|비나 눈|비 또는 눈|산지\s*(최대\s*)?\d+\s*(㎝|cm)", re.I)  # not 한파/추위: 한파 쉼터, 취업한파
 # Not facts: opinion pieces and ads are never collected. Matched only inside a bracket label at the start or end of a
 # headline; outlets whose addresses mark opinion also get a rule in sources.csv (column "opinion"). Our own list, not
@@ -100,7 +101,8 @@ def clean(s):
 
 def clean_link(s):
     """Drop tracking params so one article found in two feeds is one row. None if not http(s)."""
-    s = re.sub(r"[?&](utm_\w+|ref|plink|cooper)=[^&]*", "", html.unescape((s or "").strip()))
+    s = re.sub(r"(?<=[?&])(utm_\w+|ref|plink|cooper)=[^&#]*&?", "", html.unescape((s or "").strip()))
+    s = re.sub(r"[?&]+(?=#|$)", "", s)
     return s.rstrip("/") if re.match(r"https?://", s) else None
 
 
@@ -543,12 +545,11 @@ def mark_undercovered(found, lean_of):
     weight = strengths(games)
     for s, g in zip(found, games):
         s["under"] = None
-        # Outlets that ran it while we weren't watching count as having run it, as on the card.
-        ran = {i: did for i, did in g.items()} | {i: True for i, state in s["status"].items()
-                                                  if state == "covered" and lean_of[i] != "중도"}
-        left = [i for i in ran if lean_of[i] == "진보"]
-        s["skew"] = skew([weight.get(i, 1) for i in left], [weight.get(i, 1) for i in ran if i not in left],
-                         sum(ran.values()), sum(ran[i] for i in left))
+        # Only outlets we were watching: one we weren't shows up only when it ran the story, never when it didn't,
+        # which would pull the score towards its side.
+        left = [i for i in g if lean_of[i] == "진보"]
+        s["skew"] = skew([weight[i] for i in left], [weight[i] for i in g if i not in left],
+                         sum(g.values()), sum(g[i] for i in left))
     for side in ("진보", "보수"):
         rows, outcomes = [], Counter()  # outcomes: {tail chance: how many stories should land there by luck}
         for s, g in zip(found, games):
@@ -577,7 +578,11 @@ def card(arts, near, lean_of, watch, now):
     """A story from its articles and the outlets with only something similar; None if it isn't shown at all."""
     arts = sorted(arts, key=lambda a: a["at"])
     ran = {a["source"] for a in arts}
-    start = arts[0]["at"]
+    # From the second outlet on: one loose early match must not move the 6 hours, or who we were watching, back by days.
+    first = {}
+    for a in arts:
+        first.setdefault(a["source"], a["at"])
+    start = sorted(first.values())[:2][-1]
     if len(ran) < SHOWN or arts[-1]["at"] < now - 24 * HOUR:
         return None
     watched = {s for s, since, until in watch if since <= start and until >= start + GRACE}
@@ -910,7 +915,7 @@ def show(story, sources):
     source = "제목: " + e(next((s["name"] for s in sources if s["id"] == lead["source"]), lead["source"]))
     meter = " · " + meter if meter else ""
     lines = (f'<p class="soft">{why(u)}</p><p class="soft">{source}{meter}</p>' if u else
-             f'<p class="soft">{source} · {clock(story["start"])} 첫 보도, 기사 {len(story["articles"])}건{meter}</p>')
+             f'<p class="soft">{source} · {clock(story["articles"][0]["at"])} 첫 보도, 기사 {len(story["articles"])}건{meter}</p>')
     if "added" in story:
         lines += '<p class="soft added">덧붙인 말 ' + " · ".join(
             f'<b class="{side}">{side}</b> {e(", ".join(w for w, _ in story["added"].get(side, [])[:3])) or "–"}'

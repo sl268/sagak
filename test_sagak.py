@@ -714,6 +714,71 @@ class Undercovered(unittest.TestCase):
         self.assertIn('<dt>덧붙인 말</dt><dd class="soft">선긋기 (R1), 부족 (R2, R3)</dd>', page)
         self.assertEqual(page.count("<dt>덧붙인 말</dt>"), 2)  # 중도 added nothing: no empty entry
 
+    def test_clean_link_preserves_query_and_pressian_ref(self):
+        self.assertEqual(sagak.clean_link("https://a.kr/v?utm_source=x&id=5"), "https://a.kr/v?id=5")
+        self.assertEqual(sagak.clean_link("https://a.kr/v?id=5&utm_medium=rss#top"), "https://a.kr/v?id=5#top")
+        self.assertEqual(sagak.clean_link("https://a.kr/v?utm_source=x&plink=RSS"), "https://a.kr/v")
+        self.assertEqual(sagak.clean_link("https://www.pressian.com/pages/articles/2026121910354367635&ref=rss"),
+                         "https://www.pressian.com/pages/articles/2026121910354367635")
+        self.assertEqual(sagak.clean_link("https://news.sbs.co.kr/news/endPage.do?news_id=N100&plink=RSSREADER&cooper=SBSNEWSRSS"),
+                         "https://news.sbs.co.kr/news/endPage.do?news_id=N100")
+
+    def test_offtopic_boundaries_keep_real_news(self):
+        for real in ("경부고속도로 북대구IC 10중 추돌, 21명 부상", "내부고발자 보호법 통과",
+                     "자백 압박, 외부음식 제공", "환경·소통 외면한 개발인가",
+                     "전 국수본부장 고발인 중수청 조사"):
+            self.assertIsNone(sagak.OFFTOPIC.search(real), real)
+        for drop in ("[부고] 홍길동씨 별세", "홍길동 씨 부고 소식", "19일 발인 엄수", "[부음] 김철수 씨",
+                     "故 홍길동 발인식 엄수", "발인은 21일 오전", "부고를 전합니다"):
+            self.assertIsNotNone(sagak.OFFTOPIC.search(drop), drop)
+
+    def test_stray_early_article_does_not_corrupt_start_or_grace(self):
+        db = sagak.open_db(":memory:")
+        self.addCleanup(db.close)
+        rows = [(s["id"], OTHER[n] if s["lean"] == "진보" else STORY, s["lean"] != "보수") for n, s in enumerate(SOURCES)]
+        rows += [("R1", STORY, True)]
+        for n, (source, title, topical) in enumerate(rows):
+            db.execute("INSERT INTO articles VALUES(?,?,?,?,?,?)",
+                       (f"https://e.kr/{n}", source, title, "", NOW - 2 * HOUR + n, topical))
+        db.execute("INSERT INTO articles VALUES(?,?,?,?,?,?)",
+                   ("https://e.kr/stray", "L4", STORY, "", NOW - 39 * HOUR, 0))
+        for s in SOURCES:
+            db.execute("INSERT INTO watch VALUES(?,?,?)", (s["id"], NOW - 10 * HOUR, NOW))
+        with unittest.mock.patch.object(sagak, "SHOWN", 5):
+            (story,) = sagak.stories(db, SOURCES, NOW)
+        self.assertTrue(story["young"])
+        self.assertGreaterEqual(story["start"], NOW - 2 * HOUR)
+
+    def test_late_core_second_outlet_does_not_delay_start(self):
+        # Story broke 12h ago across 4 sitemap outlets + 1 RSS outlet; 2nd RSS outlet followed only 1h ago.
+        # start must reflect the 2nd outlet overall (12h ago), not the late 2nd RSS outlet.
+        db = sagak.open_db(":memory:")
+        self.addCleanup(db.close)
+        items = [
+            ("yna", STORY, NOW - 12 * HOUR, 1),
+            ("R1", STORY, NOW - 12 * HOUR + 60, 0),
+            ("R2", STORY, NOW - 12 * HOUR + 120, 0),
+            ("R3", STORY, NOW - 12 * HOUR + 180, 0),
+            ("R4", STORY, NOW - 1 * HOUR, 1),
+        ] + [(f"L{n + 1}", OTHER[n], NOW - 12 * HOUR + n, 1) for n in range(4)]
+        for n, (src, title, at, top) in enumerate(items):
+            db.execute("INSERT INTO articles VALUES(?,?,?,?,?,?)", (f"https://e.kr/c{n}", src, title, "", at, top))
+        for s in SOURCES:
+            db.execute("INSERT INTO watch VALUES(?,?,?)", (s["id"], NOW - 20 * HOUR, NOW))
+        with unittest.mock.patch.object(sagak, "SHOWN", 5):
+            (story,) = sagak.stories(db, SOURCES, NOW)
+        self.assertFalse(story["young"])
+        self.assertEqual(story["start"], NOW - 12 * HOUR + 60)
+
+    def test_skew_ignores_unwatched_outlets(self):
+        lean = {i: "진보" if i[0] == "L" else "보수" for i in ("L1", "L2", "R1", "R2", "R3")}
+        base = {"L1": "covered", "L2": "absent", "R1": "covered", "R2": "absent"}
+        s_absent = [{"status": base | {"R3": "unknown"}, "watched": set(base)}]
+        s_covered = [{"status": base | {"R3": "covered"}, "watched": set(base)}]
+        sagak.mark_undercovered(s_absent, lean)
+        sagak.mark_undercovered(s_covered, lean)
+        self.assertEqual(s_absent[0]["skew"], s_covered[0]["skew"])
+
 
 if __name__ == "__main__":
     unittest.main()
